@@ -101,6 +101,16 @@ notarize() {
   }
 }
 
+# The update feed: small updates from the versions before, signed notes, and a signature of its own.
+feed() {
+  local v="$1" dir="$2" xml="$OUT/feed/appcast.xml"
+  # The same version built again before it was released: the build before leaves the feed.
+  [ ! -f "$xml" ] || V="$v" perl -0pi -e 's{\s*<item>(?:(?!</item>).)*?<sparkle:shortVersionString>\Q$ENV{V}\E<.*?</item>}{}gs' "$xml"
+  "$TOOLS/bin/generate_appcast" "${KEY_ARGS[@]}" --embed-release-notes --maximum-deltas 3 --download-url-prefix "${FEED_URL%/*}/" \
+    -o "$xml" "$OUT/feed" >"$dir/appcast.log" 2>&1 || { tail -5 "$dir/appcast.log" >&2; die "the feed wasn't made"; }
+  [ "$(grep -c "<sparkle:shortVersionString>$v<" "$xml")" = 1 ] || die "the feed doesn't have $v exactly once"
+}
+
 build() {
   local v="$1" n dir="$OUT/$1" key derived="$PWD/build/release-app"
   [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "a version looks like 1.0.1"
@@ -149,10 +159,7 @@ build() {
   fi
   notes "$v" >"$OUT/feed/MOSS-Mail-$v.md"
   say "update feed"
-  # Small updates from the versions before, signed notes and a signed feed.
-  "$TOOLS/bin/generate_appcast" "${KEY_ARGS[@]}" --embed-release-notes --maximum-deltas 3 --download-url-prefix "${FEED_URL%/*}/" \
-    -o "$OUT/feed/appcast.xml" "$OUT/feed" >"$dir/appcast.log" 2>&1 || { tail -5 "$dir/appcast.log" >&2; die "the feed wasn't made"; }
-  grep -q "<sparkle:shortVersionString>$v<" "$OUT/feed/appcast.xml" || die "the feed doesn't have $v"
+  feed "$v" "$dir"
   cp "$OUT/feed/appcast.xml" "$dir/"   # to go back to, if the next version is bad
   [ -z "$DRY" ] || touch "$dir/dry-run"
   say "$v is in $OUT/feed ($(du -h "$dmg" | cut -f1 | tr -d ' '))"
