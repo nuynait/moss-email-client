@@ -1,0 +1,485 @@
+import MossMailCore
+import SwiftUI
+
+/// The window: tab bar, the current screen, and the bottom bar (style C).
+struct ShellView: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var folder: DataFolderMonitor
+    @EnvironmentObject private var mail: MailController
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TopBar()
+                // Vim on a draft: nothing else takes clicks until it closes.
+                .allowsHitTesting(!model.vimEditing).opacity(model.vimEditing ? 0.4 : 1)
+            SendingBar(send: model.send)
+            if folder.state.isReady && mail.accountState == .ready && mail.isStalled && !mail.bannerHidden { StalledBanner() }
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let q = model.question { QuestionBar(question: q) }
+            if let notice = mail.notice { NoticeLine(text: notice) }
+            BottomBar()
+        }
+        .background(Theme.background)
+        .foregroundStyle(Theme.text)
+        .font(Theme.mono(14))
+        .accessibilityHidden(model.imagePreview != nil)
+        .allowsHitTesting(model.imagePreview == nil)
+        .overlay { if let c = model.confirm { SendConfirmOverlay(confirm: c) } }
+        .overlay { if let d = model.deleteDraft { DeleteDraftOverlay(subject: d.subject) } }
+        .overlay { if let p = model.draftPicker { DraftPickerOverlay(picker: p) } }
+        .overlay { if let v = model.versionsView { VersionsOverlay(state: v) } }
+        .overlay {
+            if let preview = model.imagePreview {
+                InlineImagePreviewOverlay(preview: preview) { model.imagePreview = nil }
+            }
+        }
+        .overlay {
+            if model.showHelp {
+                HelpOverlay(help: model.help).transition(.opacity.combined(with: .scale(scale: 0.985)))
+            }
+        }
+        .animation(.easeOut(duration: 0.16), value: model.showHelp)
+        .overlay { if let p = model.statusPicker { StatusPickerOverlay(picker: p) } }
+        .overlay { if let p = model.deferPicker { DeferPickerOverlay(picker: p) } }
+        .overlay { if let p = model.agentPicker { AgentPickerOverlay(picker: p) } }
+        .overlay { if let ask = model.signOutAsk { SignOutOverlay(ask: ask) } }
+        .onChange(of: folder.state.isReady) { _, ready in if !ready { model.imagePreview = nil } }
+        .overlay { if let a = model.agentAccess.approval { ApprovalOverlay(request: a, waiting: model.agentAccess.waitingCount) } }
+        .ignoresSafeArea()
+    }
+
+    @ViewBuilder private var content: some View {
+        if case .settings = model.screen {
+            SettingsView()
+        } else if !folder.state.isReady {
+            DataMissingView()
+        } else {
+            switch mail.accountState {
+            case .unknown:
+                CenteredPanel { HStack(spacing: 8) { Spinner(); Text("opening the data folder…").foregroundStyle(Theme.dim) } }
+            case .signedOut, .failed: LoginView(setup: mail.clientSetup, sessions: mail.sessions)
+            case .storageFailed(let why, let inaccessible): StorageFailedView(why: why, inaccessible: inaccessible, path: folder.path)
+            case .signingIn: SignInView()
+            case .filtersStep where model.agentStep, .ready where model.agentStep:
+                AgentAccessStepView(access: model.agentAccess, sessions: mail.sessions)
+            case .filtersStep where model.toolsStep: AgentToolsStepView(tools: model.tools)
+            case .filtersStep: FiltersStepView(filters: mail.filters)
+            case .ready: mailContent
+            }
+        }
+    }
+
+    @ViewBuilder private var mailContent: some View {
+        switch model.screen {
+        case .thread:
+            if let vm = model.threadVM { ThreadView(vm: vm) }
+        case .draft:
+            if let c = model.compose { ComposeView(compose: c).id(c.record.draftId) }
+        case .tab(let n) where model.groupView != nil && AppModel.mailbox(forTab: n) != nil:
+            if let g = model.groupView { GroupView(state: g) }
+        case .tab(let n):
+            switch n {
+            case 1: MailListView(title: "INBOX")
+            case 2: MailListView(title: "TRACKED")
+            case 3: MailListView(title: "WAITING")
+            case 9: MailListView(title: "FINISHED")
+            case 5: MailListView(title: "SENT")
+            case 6: MailListView(title: "ALL MAIL")
+            case 4: DraftsView()
+            case 8: SearchResultsView(search: mail.gmailSearch)
+            default: TabPlaceholderView(tab: n)
+            }
+        case .settings: EmptyView()
+        }
+    }
+}
+
+struct NoticeLine: View {
+    @EnvironmentObject private var mail: MailController
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("›").foregroundStyle(Theme.amber)
+            Text(text).foregroundStyle(Theme.text)
+            Spacer()
+        }
+        .font(Theme.mono(12.5))
+        .padding(.horizontal, 20).frame(height: 24)
+        .background(Theme.panel)
+        .task(id: text) {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            if mail.notice == text { mail.notice = nil }
+        }
+    }
+}
+
+/// "update 1.0.1 ready" in the top bar; a click restarts into it (`u` in Settings → General).
+private struct UpdateReady: View {
+    @ObservedObject private var updates = Updates.shared
+
+    var body: some View {
+        if let v = updates.readyVersion {
+            Text("update \(v) ready").font(Theme.mono(13, .semibold)).foregroundStyle(Theme.amber).lineLimit(1).fixedSize()
+                .onTapGesture { updates.press() }
+                .help("click to restart into it")
+            Text("│").font(Theme.mono(13)).foregroundStyle(Theme.separator)
+        }
+    }
+}
+
+struct TopBar: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var folder: DataFolderMonitor
+    @EnvironmentObject private var mail: MailController
+
+    var body: some View {
+        HStack(spacing: 4) {
+            HStack(spacing: 4) {
+                ForEach(Array(AppModel.tabNames.enumerated()), id: \.offset) { i, name in
+                    let selected = model.currentTab == i + 1 && !isSettings
+                    let count = tabCount(i + 1)
+                    Text("\(i + 1):\(name)" + (count.map { " \($0)" } ?? ""))
+                        .font(Theme.mono(13, selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Theme.background : Theme.dim)
+                        .padding(.horizontal, 10).padding(.vertical, 3)
+                        .background(selected ? Theme.amber : .clear)
+                        .lineLimit(1).fixedSize()
+                        .onTapGesture { if !model.isPaused, mail.accountState == .ready { model.goTab(i + 1) } }
+                }
+            }
+            .opacity(model.isPaused || mail.accountState != .ready ? 0.35 : 1)
+            Spacer(minLength: 12)
+            UpdateReady()
+            status.font(Theme.mono(13)).lineLimit(1).layoutPriority(-1)
+        }
+        .padding(.leading, 78).padding(.trailing, 10)
+        .frame(height: 32)
+        .background(Theme.bar)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
+    }
+
+    private var isSettings: Bool { if case .settings = model.screen { return true }; return false }
+
+    private func tabCount(_ n: Int) -> Int? {
+        guard mail.accountState == .ready else { return nil }
+        switch n {
+        case 1: return mail.inboxTopics
+        case 2: return model.tracking.openCount
+        case 3: return model.tracking.followUpCount == 0 ? nil : model.tracking.followUpCount
+        case 4: return model.draftList.isEmpty ? nil : model.draftList.count
+        default: return nil
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        HStack(spacing: 6) {
+            switch mail.accountState {
+            case .ready:
+                Text(mail.account?.email ?? "").foregroundStyle(Theme.dim).truncationMode(.middle).layoutPriority(-2)
+                if mail.devReadOnly, UserDefaults.standard.integer(forKey: "uiShotScale") == 0 { Text("read-only dev").foregroundStyle(Theme.amber) }
+                Text("│").foregroundStyle(Theme.separator)
+                if folder.state.isReady { FetchStatus() } else { Text("sync stopped").foregroundStyle(Theme.redSoft) }
+                AgentUsageMeter(access: model.agentAccess)
+            case .signingIn:
+                Text("signing in…").foregroundStyle(Theme.amber)
+            case .filtersStep:
+                Text(mail.account?.email ?? "").foregroundStyle(Theme.dim)
+                Text("│").foregroundStyle(Theme.separator)
+                Text("first sync waits for ↩").foregroundStyle(Theme.amber)
+            case .storageFailed(_, let inaccessible):
+                Text(inaccessible ? "data folder not accessible" : "index failed").foregroundStyle(Theme.redSoft)
+                Text("│").foregroundStyle(Theme.separator)
+                Text("sync stopped").foregroundStyle(Theme.redSoft)
+            default:
+                Text("not signed in").foregroundStyle(Theme.faint)
+                if !folder.state.isReady {
+                    Text("│").foregroundStyle(Theme.separator)
+                    Text("sync stopped").foregroundStyle(Theme.redSoft)
+                }
+            }
+            Text("│").foregroundStyle(Theme.separator)
+            Text(AppModel.tildePath(folder.path)).foregroundStyle(Theme.dim)
+            Text(folder.state.isReady ? "ok" : "missing")
+                .font(Theme.mono(13, .semibold))
+                .foregroundStyle(folder.state.isReady ? Theme.green : Theme.red)
+        }
+    }
+}
+
+/// "fetched 6 s ago · next 0:14", live while the window is open (DESIGN.md §23.11).
+struct FetchStatus: View {
+    @EnvironmentObject private var mail: MailController
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            HStack(spacing: 6) {
+                if mail.isStalled, let since = mail.stalledSince {
+                    Text("not fetching \(max(1, Int(ctx.date.timeIntervalSince(since) / 60)))m").foregroundStyle(Theme.red)
+                    if let last = mail.lastFetchAt { Text("· last ok \(Format.clock(last))").foregroundStyle(Theme.dim) }
+                } else if let until = mail.budget.pausedUntil, until > ctx.date {
+                    Text("Gmail rate limited · retry in \(Format.countdown(until.timeIntervalSince(ctx.date)))").foregroundStyle(Theme.red)
+                } else if mail.fetching {
+                    Text("fetching…").foregroundStyle(Theme.amber)
+                } else if let e = mail.progress.lastError {
+                    Text("last fetch failed").foregroundStyle(Theme.red).help(e)
+                    if let next = mail.nextFetchAt {
+                        Text("· retry").foregroundStyle(Theme.dim)
+                        Text(Format.countdown(max(0, next.timeIntervalSince(ctx.date)))).foregroundStyle(Theme.bright)
+                    }
+                } else if let last = mail.lastFetchAt {
+                    Text("fetched \(Format.ago(last, now: ctx.date))").foregroundStyle(Theme.dim)
+                    if let next = mail.nextFetchAt {
+                        Text("· next").foregroundStyle(Theme.dim)
+                        Text(Format.countdown(max(0, next.timeIntervalSince(ctx.date)))).foregroundStyle(Theme.bright)
+                    }
+                } else {
+                    Text("first fetch…").foregroundStyle(Theme.amber)
+                }
+            }
+        }
+    }
+}
+
+/// Hints in a row, each in full: where the window is too narrow, the ones before the last are left out from the right
+/// (the last is `esc` or the search). `?` has them all.
+private struct HintRow: Layout {
+    let spacing: CGFloat
+
+    /// How many from the start are shown before the last one, and the width of it all.
+    private func fit(_ sizes: [CGSize], _ width: CGFloat) -> (count: Int, width: CGFloat) {
+        guard let last = sizes.last else { return (0, 0) }
+        let all = sizes.reduce(0) { $0 + $1.width } + spacing * CGFloat(sizes.count - 1)
+        if all <= width { return (sizes.count - 1, all) }
+        var used = last.width, n = 0
+        for s in sizes.dropLast() {
+            guard used + spacing + s.width <= width else { break }
+            used += spacing + s.width
+            n += 1
+        }
+        return (n, min(used, width))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        return CGSize(width: fit(sizes, proposal.width ?? .infinity).width, height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let n = fit(sizes, bounds.width + 0.5).count
+        var x = bounds.minX
+        for (i, v) in subviews.enumerated() {
+            let shown = i < n || i == subviews.count - 1
+            // Left out: beside the row's clipped edge.
+            v.place(at: CGPoint(x: shown ? x : bounds.maxX + 4000, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(sizes[i]))
+            if shown { x += sizes[i].width + spacing }
+        }
+    }
+}
+
+struct BottomBar: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var mail: MailController
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ModeBadge(mode: model.mode.0, color: model.mode.1)
+            HintRow(spacing: 14) { hints }.clipped()
+            Spacer(minLength: 0)
+            Text("sessions").font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
+            let live = mail.sessions.sessions.filter(mail.sessions.isLive).count
+            let writing = model.summaries.jobs.values.filter { $0.phase == .writing }.count
+            Text(live > 0 ? "● \(live)" : "○ 0").font(Theme.mono(12.5)).foregroundStyle(live > 0 ? Theme.green : Theme.faint)
+            if writing > 0 {
+                HStack(spacing: 4) { Spinner(); Text("\(writing) summariz\(writing == 1 ? "ing" : "ing")") }
+                    .font(Theme.mono(12.5)).foregroundStyle(Theme.amberLight)
+            }
+            Text("│").foregroundStyle(Theme.separator)
+            KeyHint("?", label: "help")
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 30)
+        .background(Theme.bar)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
+    }
+
+    @ViewBuilder private var hints: some View {
+        if let a = model.agentAccess.approval {
+            if a.approval.choices.contains(where: { $0.id == "ALLOW_ONCE" }) { KeyHint("↩", label: "allow once") }
+            if a.approval.choices.contains(where: { $0.id == "ALLOW_TOOL_ALWAYS" }) { KeyHint("a", label: "always allow this tool") }
+            KeyHint("esc", label: "don't allow")
+        } else if model.showHelp {
+            HelpHints(help: model.help)
+        } else if model.agentStep && (mail.accountState == .ready || mail.accountState == .filtersStep) && !isSettings {
+            let access = model.agentAccess
+            if access.signingIn { KeyHint("esc", label: "cancel sign-in") }
+            else if access.signedIn { KeyHint("↩", label: "continue"); KeyHint("t", label: "test again") }
+            else if access.hasClient { KeyHint("↩", label: "sign in for agents") }
+            else { KeyHint("a", label: "setup agent"); KeyHint("i", label: "import client"); KeyHint("o", label: access.clientKind == .workspace ? "Cloud Console" : "Google’s page") }
+            KeyHint("s", label: access.signedIn ? "done" : "skip")
+        } else if model.versionsView != nil || model.draftPicker != nil {
+            Text("drafts · versions").font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
+        } else if let c = model.confirm, c.full {
+            KeyHint("↩", label: "send"); KeyHint("e", label: "edit"); KeyHint("esc", label: "don't send")
+            KeyHint("h", label: model.reviewAsSent ? "show text" : "show as sent"); KeyHint("s", label: "swap signature")
+            KeyHint("y", label: "versions")
+            KeyHint("⇧L", label: c.track ? "don't track" : "track")
+        } else if let c = model.confirm {
+            KeyHint("↩", label: "send"); KeyHint("esc", label: "back to draft")
+            KeyHint("⇧L", label: c.track ? "don't track" : "track")
+        } else if model.deleteDraft != nil {
+            KeyHint("↩", label: "delete"); KeyHint("esc", label: "keep it")
+        } else if case .settings = model.screen {
+            KeyHint("⌘[", "⌘]", label: "tab")
+            switch model.settingsTab {
+            case .mailFilters:
+                KeyHint("j", "k", label: "filter"); KeyHint("space", label: "tick"); KeyHint("a", label: "all on/off")
+                KeyHint("c", label: "clean up"); KeyHint("⇧C", label: "clean up all"); KeyHint("o", label: "Gmail's filters")
+            case .account:
+                if mail.account != nil { KeyHint("x", label: "sign out") } else { KeyHint("↩", label: "sign in") }
+            case .signatures:
+                if model.signatureEditing == .name {
+                    KeyHint("↩", label: "to the text"); KeyHint("esc", label: "done")
+                } else if model.signatureEditing == .text {
+                    KeyHint("esc", label: "done · saved")
+                } else {
+                    KeyHint("j", "k", label: "row"); KeyHint("space", label: model.signaturesRow < 2 ? "on/off" : "make default")
+                    KeyHint("↩", label: model.signaturesRow < 2 ? "on/off" : "edit text"); KeyHint("r", label: "rename")
+                    KeyHint("a", label: "add"); KeyHint("x", label: "remove")
+                }
+            default:
+                KeyHint("j", "k", label: "field"); KeyHint("↩", label: "change"); KeyHint("space", label: "toggle")
+            }
+            KeyHint("esc", label: "close")
+        } else if model.isPaused {
+            KeyHint("⌘,", label: "settings")
+            KeyHint("⌘Q", label: "quit")
+        } else {
+            switch mail.accountState {
+            case .signedOut, .failed:
+                LoginHints(setup: mail.clientSetup, sessions: mail.sessions)
+            case .storageFailed: KeyHint("↩", label: "try again"); KeyHint("⌘Q", label: "quit")
+            case .signingIn: KeyHint("r", label: "reopen browser"); KeyHint("y", label: "copy link"); KeyHint("esc", label: "cancel")
+            case .filtersStep where model.toolsStep: KeyHint("↩", label: model.tools.done ? "continue" : "install"); KeyHint("s", label: "skip"); KeyHint("h", label: "guide")
+            case .filtersStep: KeyHint("↩", label: "start the first download"); KeyHint("j", "k", label: "filter"); KeyHint("space", label: "tick"); KeyHint("o", label: "Gmail's filters")
+            case .unknown: EmptyView()
+            case .ready: readyHints
+            }
+        }
+    }
+
+    private var isDraft: Bool { if case .draft = model.screen { return true }; return false }
+    private var isSettings: Bool { if case .settings = model.screen { return true }; return false }
+
+    @ViewBuilder private var readyHints: some View {
+        if mail.isStalled && !mail.bannerHidden {
+            KeyHint("⌘R", label: "retry now"); KeyHint("esc", label: "hide banner")
+        }
+        if model.send.isHolding, !isDraft {
+            KeyHint("u", label: "undo send → draft")
+        }
+        switch model.screen {
+        case .draft where model.vimEditing:
+            KeyHint(":w", label: "save"); KeyHint(":wq", label: "save and return"); KeyHint(":q!", label: "discard and return")
+            Text("· the rest of the window waits until you leave Vim").font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
+        case .draft:
+            KeyHint("⌘↩", label: "send"); KeyHint("⌘O", label: "drafts"); KeyHint("⌘N", label: "new draft")
+            KeyHint("⌘Y", label: "versions"); KeyHint("⌘S", label: "settle version")
+            if AppSettings.vimEditingOn { KeyHint("⌘E", label: "vim") }
+            KeyHint("⌘⇧C", label: "code block"); KeyHint("⌘⇧A", label: "attach")
+            if model.compose?.record.kind == .reply { KeyHint("⌘⇧R", label: model.compose?.record.mode == "reply-all" ? "reply" : "reply all") }
+            if model.draftTextFocused {
+                KeyHint("esc", label: "leave the text")
+            } else {
+                KeyHint("i", label: "back to the text"); KeyHint("⌘⌫", label: "delete"); KeyHint("esc", label: "close · kept")
+            }
+        case .tab(4):
+            KeyHint("j", "k", label: "move"); KeyHint("↩", label: "open draft"); KeyHint("⌘↩", label: "send")
+            KeyHint("⌘⌫", label: "delete draft"); KeyHint("c", label: "compose")
+        case .thread:
+            KeyHint("r", label: "reply"); KeyHint("⇧R", label: "all"); KeyHint("⇧F", label: "forward"); KeyHint("c", label: "new email")
+            KeyHint("j", "k", label: "message"); KeyHint("o", label: "open · close"); KeyHint("m", label: "images")
+            KeyHint("e", label: "archive"); KeyHint("L", label: "track"); KeyHint("t", label: "status")
+            KeyHint("d", label: "defer"); KeyHint("⇧S", label: "summarize message"); KeyHint("esc", label: "back")
+        case .tab(8):
+            KeyHint("/", label: "edit search"); KeyHint(".", label: "stop")
+            KeyHint("j", "k", label: "move"); KeyHint("↩", label: "open / download"); KeyHint("x", label: "select")
+            KeyHint("D", label: "download"); KeyHint("f", label: "filtered-out mail"); KeyHint("[", "]", label: "history"); KeyHint("esc", label: "back")
+        case .tab(let n) where AppModel.mailbox(forTab: n) != nil && model.groupView != nil:
+            KeyHint("j", "k", label: "thread"); KeyHint("o", label: "open"); KeyHint("L", label: "track")
+            KeyHint("t", label: "status"); KeyHint("d", label: "defer")
+            KeyHint("⇧S", label: "topic summary"); KeyHint("l", label: "edit links"); KeyHint("esc", label: "back")
+        case .tab(let n) where AppModel.mailbox(forTab: n) != nil && model.link != nil:
+            KeyHint("j", "k", label: "move"); KeyHint("l", label: "check"); KeyHint("o", label: "look inside")
+            KeyHint("/", label: "search"); KeyHint("↩", label: model.link?.editing == nil ? "link" : "save"); KeyHint("esc", label: "cancel")
+        case .tab(let n) where AppModel.mailbox(forTab: n) != nil:
+            if mail.searchActive {
+                KeyHint("↩", label: "keep results"); KeyHint("⇧↩", label: "all of Gmail"); KeyHint("esc", label: "clear")
+            } else if !mail.marked.isEmpty {
+                Text("\(mail.marked.count) SELECTED").font(Theme.mono(11.5, .semibold)).foregroundStyle(Color(hex: 0x1A1408))
+                    .padding(.horizontal, 6).padding(.vertical, 2).background(Theme.amber)
+                KeyHint("x", label: "select · unselect"); KeyHint("⇧S", label: "summarize all"); KeyHint("l", label: "link all")
+                KeyHint("e", label: "archive all"); KeyHint("u", label: "undo"); KeyHint("j", "k", label: "move")
+                Text("· other keys: the row under ›").foregroundStyle(Theme.faint)
+                KeyHint("esc", label: "clear")
+            } else if n == 6, let id = mail.selectedId, mail.filteredRow(id) != nil {
+                KeyHint("j", "k", label: "move"); KeyHint("gg", "G", label: "top · bottom"); KeyHint("↩", label: "download")
+                KeyHint("L", label: "download and track"); KeyHint("E", label: "Gmail filter for the sender")
+                KeyHint("f", label: "hide filtered-out mail"); KeyHint("c", label: "compose"); KeyHint("/", label: "search")
+            } else {
+                KeyHint("j", "k", label: "move"); KeyHint("gg", "G", label: "top · bottom"); KeyHint("o", label: "open"); KeyHint("e", label: "archive")
+                KeyHint("u", label: "undo"); KeyHint("c", label: "compose"); KeyHint("r", label: "reply")
+                KeyHint("L", label: "track"); KeyHint("t", label: "status"); KeyHint("d", label: "defer"); KeyHint("x", label: "select")
+                KeyHint("⇧S", label: "summarize"); KeyHint("l", label: "link related"); KeyHint("/", label: "search")
+                if n == 9 { KeyHint("v", label: "done · cancelled") }
+            }
+        default:
+            KeyHint("1", "8", label: "tabs")
+        }
+    }
+}
+
+/// Tabs whose screens arrive in later phases.
+struct TabPlaceholderView: View {
+    let tab: Int
+
+    private static let arrives: [Int: String] = [
+        3: "reply deadlines arrive in phase 4",
+        7: "the Session Center arrives in phase 6",
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 14) {
+                Text(AppModel.tabNames[tab - 1].uppercased())
+                    .font(Theme.mono(15, .semibold)).foregroundStyle(Theme.amber)
+                Text(Self.arrives[tab] ?? "").font(Theme.mono(13)).foregroundStyle(Theme.dimmer)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 20).padding(.top, 18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Login screen hints; follows the setup model so they change with `w` / `p` and when a client file appears.
+struct LoginHints: View {
+    @ObservedObject var setup: GoogleClientSetup
+    @ObservedObject var sessions: AgentSessions
+
+    var body: some View {
+        HStack(spacing: 16) {
+            KeyHint("w", label: "workspace"); KeyHint("p", label: "personal Gmail")
+            if setup.hasClient {
+                KeyHint("↩", label: "sign in with Google")
+            } else {
+                KeyHint("a", label: sessions.session(kind: .googleSetup).map(sessions.isLive) == true ? "focus agent" : "setup agent")
+                KeyHint("i", label: "import client"); KeyHint("o", label: setup.kind == .workspace ? "Cloud Console" : "Google’s page")
+                KeyHint("y", label: "copy path")
+            }
+            KeyHint("⌘,", label: "settings")
+        }
+    }
+}

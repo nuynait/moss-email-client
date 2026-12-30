@@ -1,0 +1,135 @@
+name: MossMail
+options:
+  bundleIdPrefix: com.bite.moss
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.0.0"
+    # Set by scripts/release.sh only. Without them the app has no feed and doesn't update itself.
+    MOSS_FEED_URL: ""
+    MOSS_UPDATE_KEY: ""
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    ARCHS: arm64
+
+packages:
+  MossMailCore:
+    path: Core
+  # The draft editor's terminal (DESIGN.md §12). v1.18.0: the last release without a build-tool plugin, so the
+  # build needs no plugin approval.
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm.git
+    revision: 7691f85b222a67a66b58499e1b2647443cf0dda7
+  # Updates (DESIGN.md §43.8). A new version also needs its tools: SPARKLE_V in scripts/release.sh.
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.11.1
+
+targets:
+  # Menu-bar resident (LSUIElement) Gmail client; the main window opens from the menu bar item or ⌥⌘M.
+  MossMail:
+    type: application
+    platform: macOS
+    sources:
+      - path: App
+        excludes:
+          - Resources/Fonts
+      - path: App/Resources/Fonts
+        type: folder
+        buildPhase: resources
+      # Skills the Google client setup session gets (Contents/Resources/Skills → .claude/skills).
+      - path: Skills
+        type: folder
+        buildPhase: resources
+      # Skills for agents outside the app (Contents/Resources/AgentSkills → <data>/skills, linked from each agent).
+      - path: AgentSkills
+        type: folder
+        buildPhase: resources
+      # The guide, as GitHub shows it too (Contents/Resources/Guide, App/Guide.swift).
+      - path: Guide
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: MossMailCore
+        product: MossMailCore
+      - package: Sparkle
+      - package: SwiftTerm
+      # The CLI ships inside the app (Contents/Helpers/mossmail), on the Mac's own disk, so it can report a
+      # missing data folder while its disk is away. ~/Local/bin/mossmail links to it (scripts/install.sh).
+      - target: MossMailCLI
+        codeSign: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
+    # tmux and Neovim ship inside the app (DESIGN.md §43.2, §43.4).
+    postBuildScripts:
+      - name: Embed tmux and Neovim
+        script: '"$SRCROOT/scripts/embed-tools.sh"'
+        inputFiles:
+          - $(SRCROOT)/build/vendor/versions
+          - $(SRCROOT)/scripts/embed-tools.sh
+          - $(SRCROOT)/scripts/vendor.sh
+          - $(SRCROOT)/Licenses
+          - $(SRCROOT)/Licenses/neovim-libraries.txt
+          - $(SRCROOT)/Licenses/sparkle.txt
+          - $(SRCROOT)/Licenses/swiftterm.txt
+        outputFiles:
+          - $(DERIVED_FILE_DIR)/embed-tools.stamp
+          # So a removed or new app gets them again.
+          - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/tmux
+          - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/nvim/bin/nvim
+      # On every build: Xcode copies Sparkle again whenever it likes, with its project's signatures inside.
+      - name: Sign Sparkle's helpers
+        script: '"$SRCROOT/scripts/sign-sparkle.sh"'
+        # Named as input, so Xcode runs this after its copy.
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/Sparkle.framework
+        basedOnDependencyAnalysis: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bite.moss.email
+        # The app file is "MOSS Mail.app" (what Finder, Spotlight and Launchpad show); the module keeps the
+        # name without a space.
+        PRODUCT_NAME: "MOSS Mail"
+        PRODUCT_MODULE_NAME: MossMail
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        DEVELOPMENT_TEAM: R433PY2TL9
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/MossMail.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+        COMBINE_HIDPI_IMAGES: YES
+      configs:
+        # Its own id: a debug build never shares settings or notifications with the installed app.
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.bite.moss.email.debug
+        Release:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Developer ID Application
+
+  # Target and module are named MossMailCLI: the product is `mossmail`, and on a case-insensitive disk a module
+  # or target called `mossmail` collides with the app's `MossMail` build files.
+  MossMailCLI:
+    type: tool
+    platform: macOS
+    sources:
+      - Core/Sources/mossmail
+    dependencies:
+      - package: MossMailCore
+        product: MossMailCore
+    settings:
+      base:
+        PRODUCT_NAME: mossmail
+        PRODUCT_MODULE_NAME: MossMailCLI
+        PRODUCT_BUNDLE_IDENTIFIER: com.bite.moss.email.cli
+        DEVELOPMENT_TEAM: R433PY2TL9
+        ENABLE_HARDENED_RUNTIME: YES
+        SKIP_INSTALL: YES
+      configs:
+        Release:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Developer ID Application
