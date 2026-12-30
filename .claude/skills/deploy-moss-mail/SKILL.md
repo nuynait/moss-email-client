@@ -46,6 +46,10 @@ See what would go out:
 git fetch --tags; git log --oneline "$(git describe --tags --abbrev=0 --match 'v*')..origin/master"
 ```
 
+Check that every change you were told about is really in that list. If the version in `project.yml` has no tag
+(`git tag -l "v…"`), an earlier release was started and not finished: put the new changes into that version instead of
+raising it again.
+
 Tell the owner in plain words what people will notice, recommend one of the three, and ask:
 
 | | when | example |
