@@ -180,7 +180,7 @@ final class TrackingCenter: ObservableObject {
                 }
             }
         }
-        if next != states { states = next }
+        if next != states { logChanges(next); states = next }
         var nextGroups: [String: TrackingState] = [:]
         let all: [ThreadGroup] = groups.map { Array($0.groups.values) } ?? []
         for g in all { if let s = groupState(g, next) { nextGroups[g.id] = s } }
@@ -189,6 +189,19 @@ final class TrackingCenter: ObservableObject {
         for (status, ids) in relabelTo { relabel(ids, status) }
         notify(due)
         onRefresh?()
+    }
+
+    /// Which threads got another status, for the log; on the first look only how many have which.
+    private func logChanges(_ next: [String: TrackingState]) {
+        if states.isEmpty {
+            let counts = Dictionary(grouping: next.values, by: \.status).map { "\($0.value.count) \($0.key.rawValue)" }.sorted()
+            AppLog.info("tracking", "\(next.count) tracked: \(counts.joined(separator: ", "))")
+            return
+        }
+        for (id, s) in next where states[id]?.status != s.status {
+            AppLog.info("tracking", "thread \(id): \(states[id]?.status.rawValue ?? "not tracked") → \(s.status.rawValue)\(s.setByHand ? ", by hand" : "")")
+        }
+        for id in states.keys where next[id] == nil { AppLog.info("tracking", "thread \(id): no longer tracked") }
     }
 
     /// New inbox messages from a fetch, for the other two notification options (Settings → Notifications): a reply
@@ -294,7 +307,7 @@ final class TrackingCenter: ObservableObject {
     private func save(_ r: TrackingRecord) {
         records[r.threadId] = r
         loadedRecords.insert(r.threadId)
-        do { try store?.saveTracking(r) } catch { mail.notice = "tracking: \(error)" }
+        do { try store?.saveTracking(r) } catch { mail.failed("tracking", "tracking: \(error)") }
     }
 
     /// `t`: a status by hand, or nil for Auto. Needs a reply picked here is a pin (it ends when the person replies);
@@ -555,12 +568,13 @@ final class SummaryCenter: ObservableObject {
             guard !busyOwners.contains(job.owner) else { continue }
             busyOwners.insert(job.owner)
             writing += 1
+            AppLog.info("summary", "\(key) starts\(job.automatic ? ", automatic" : "") · waited \(AppLog.took(since: job.requestedAt))")
             if job.messageId != nil { beginMessage(key, job) } else { begin(job) }
         }
     }
 
     private func fail(_ id: String, _ why: String) {
-        AppLog.shared.write(.error, "summary", why)
+        AppLog.shared.write(.error, "summary", "\(id): \(why)")
         jobs[id]?.phase = .failed(why)
         if jobs[id]?.messageId != nil { onMessageSettled?() }
     }
@@ -644,6 +658,7 @@ final class SummaryCenter: ObservableObject {
                                      automatic: job.automatic, sessionId: session.id, agent: session.agent.rawValue, model: session.model)
         do { try store?.saveMessageSummary(summary) } catch { fail(key, "saving: \(error)"); return }
         messageCache[job.threadId, default: [:]][messageId] = summary
+        AppLog.info("summary", "\(key) written by \(session.agent.rawValue) · \(AppLog.took(since: job.startedAt))")
         jobs[key] = nil
         onMessageSettled?()
     }
@@ -788,6 +803,7 @@ final class SummaryCenter: ObservableObject {
     private func finishGroup(_ id: String, job: Job, session: AgentSessionRecord,
                              parsed: (title: String, headline: String, full: String)) {
         guard let groups else { return }
+        AppLog.info("summary", "\(id) written by \(session.agent.rawValue) · \(AppLog.took(since: job.startedAt))")
         let ids = groups.group(id)?.threadIds ?? []
         let newest = ids.compactMap { mail.thread($0)?.1.filter { !$0.isDraft && $0.date <= job.startedAt }.last }
         groups.saveSummary(id, title: parsed.title, headline: parsed.headline, full: parsed.full,
@@ -803,6 +819,7 @@ final class SummaryCenter: ObservableObject {
                                     agent: session.agent.rawValue, model: session.model)
         do { try store?.saveSummary(summary) } catch { fail(id, "saving: \(error)"); return }
         cache[id] = summary
+        AppLog.info("summary", "\(id) written by \(session.agent.rawValue) · \(AppLog.took(since: job.startedAt))")
         jobs[id] = nil
     }
 }

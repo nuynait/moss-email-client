@@ -15,7 +15,6 @@ func revealInFinder(_ path: String) {
 struct MSGeneralPane: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var login = LoginItem.shared
-    @ObservedObject private var logs = LogExport.shared
     @EnvironmentObject private var folder: DataFolderMonitor
     @EnvironmentObject private var mail: MailController
     @EnvironmentObject private var look: LookPrefs
@@ -99,23 +98,8 @@ struct MSGeneralPane: View {
                     MButton("Licenses", kind: .ghost, help: "The open source projects MOSS Mail is made with") { GuideWindow.openLicenses(model) }
                     MButton("Open the Guide", icon: "book") { GuideWindow.open(model) }
                 }
-                SRow("Logs", sub: logsSub, subColor: logsFailed ? MS.danger : MS.muted) {
-                    MButton(logs.phase == .working ? "Exporting…" : "Export Logs…", icon: "square.and.arrow.up", help: "Save a zip with the logs of the last 7 days (e)", key: "e") {
-                        LogExport.shared.ask(model)
-                    }
-                    .disabled(logs.phase == .working)
-                }
             }
             if let error = model.lastError { SStatus(.bad, error) }
-        }
-    }
-
-    private var logsFailed: Bool { if case .failed = logs.phase { return true }; return false }
-    private var logsSub: String {
-        switch logs.phase {
-        case .idle, .working: return "A zip for whoever looks into a problem: the last 7 days, the app's settings and crash reports. No mail, no addresses"
-        case .done(let name): return "Saved as \(name)"
-        case .failed(let why): return why.capitalizedFirst
         }
     }
 

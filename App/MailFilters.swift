@@ -101,7 +101,7 @@ final class MailFilterCenter: ObservableObject {
 
     private func change(_ edit: (inout MailFilterSet) -> Void) {
         guard let store else { return }
-        do { set = try store.change(by: "user", edit) } catch { mail?.notice = "\(error)" }
+        do { set = try store.change(by: "user", edit) } catch { mail?.failed("filters", "\(error)") }
         mail?.filtered.filtersChanged()
     }
 
@@ -331,6 +331,7 @@ final class FilteredMail: ObservableObject {
                 self.add(page.rows)
             } catch {
                 guard !Task.isCancelled else { return }
+                AppLog.warn("filters", "the skipped mail isn't listed: \(error)")
                 self.problem = (error as? GmailError).map { "\($0)" } ?? "Gmail can't be asked right now"
                 self.pausedUntil = Date().addingTimeInterval(10)
             }
@@ -388,6 +389,7 @@ final class FilteredMail: ObservableObject {
                 if n > 0 { then() }
             } catch {
                 self?.downloads[id] = .failed("\(error)")
+                AppLog.error("fetch", "thread \(id) not downloaded: \(error)")
             }
         }
     }

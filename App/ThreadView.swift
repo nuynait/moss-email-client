@@ -101,6 +101,7 @@ final class ThreadViewModel: ObservableObject {
                 }
             } catch {
                 busy = "\(error)"
+                AppLog.error("attachment", "not opened or saved: \(error)")
             }
         }
     }
@@ -721,6 +722,9 @@ struct HTMLMessageView: NSViewRepresentable {
             }
         }
 
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            AppLog.error("html", "macOS's web page process ended while it drew an email")
+        }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             ready.wrappedValue = true
             measure(webView)

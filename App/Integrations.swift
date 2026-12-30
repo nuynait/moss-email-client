@@ -55,6 +55,7 @@ enum AgentSkillInstall {
                 try fm.copyItem(at: from, to: tmp)
                 if fm.fileExists(atPath: to.path) { _ = try fm.replaceItemAt(to, withItemAt: tmp) } else { try fm.moveItem(at: tmp, to: to) }
             } catch {
+                AppLog.warn("agents", "a skill wasn't updated: \(error)")
                 try? fm.removeItem(at: tmp)
             }
         }

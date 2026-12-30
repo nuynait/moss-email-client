@@ -183,7 +183,13 @@ public actor RefreshingTokenProvider: AccessTokenProvider {
         }
         inflight = task
         defer { inflight = nil }
-        let combined = try await task.value
+        let asked = Date()
+        let combined: String
+        do { combined = try await task.value } catch {
+            AppLog.warn("sign-in", "no new access token: \(error)")
+            throw error
+        }
+        AppLog.info("sign-in", "new access token · \(AppLog.took(since: asked))")
         let parts = combined.split(separator: "|", maxSplits: 1)
         let token = String(parts[1])
         accessToken = token

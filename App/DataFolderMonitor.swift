@@ -126,6 +126,7 @@ final class DataFolderMonitor: ObservableObject {
     private static func log(_ state: DataFolderState, _ folder: DataFolder) {
         if case .unavailable(_, let problem) = state {
             AppLog.shared.write(.warn, "folder", "the data folder can't be used: \(problem.summary)")
+            AppLog.shared.hold()
         } else {
             AppLog.shared.use(folder)
             AppLog.shared.write(.info, "folder", "the data folder is ready")

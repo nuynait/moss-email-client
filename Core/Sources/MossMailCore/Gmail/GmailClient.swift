@@ -67,6 +67,7 @@ public protocol GmailAPI: Sendable {
 public final class LiveGmailClient: GmailAPI, @unchecked Sendable {
     let tokens: AccessTokenProvider
     public let budget: RateBudget
+    public let requests = RequestLog()
     let readOnly: Bool
     let session: URLSession
     static let base = URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/")!
@@ -191,15 +192,17 @@ public final class LiveGmailClient: GmailAPI, @unchecked Sendable {
     }
 
     private func perform<T: Decodable>(_ request: URLRequest, cost: Int, priority: RateBudget.Priority) async throws -> T {
+        var call = RequestLog.Call(request, units: cost, byPerson: priority == .user)
         await budget.acquire(cost: cost, priority: priority)
+        call.sent = Date()
         var outcome = RateBudget.Outcome.failed
         defer { let o = outcome; Task { await budget.finish(o) } }
         var req = request
         for attempt in 0..<2 {
             let token: String
             do { token = try await tokens.accessToken(forceRefresh: attempt > 0) }
-            catch let e as GmailError { throw e }
-            catch { throw GmailError.unauthorized("\(error)") }
+            catch let e as GmailError { requests.note(call, status: 0, bytes: 0, error: "\(e)"); throw e }
+            catch { requests.note(call, status: 0, bytes: 0, error: "\(error)"); throw GmailError.unauthorized("\(error)") }
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             let data: Data
             let response: URLResponse
@@ -209,17 +212,26 @@ public final class LiveGmailClient: GmailAPI, @unchecked Sendable {
                 if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
                     throw CancellationError()
                 }
-                throw GmailError.network((error as NSError).localizedDescription)
+                let e = error as NSError
+                requests.note(call, status: 0, bytes: 0, error: "\(e.localizedDescription) (\(e.code))")
+                throw GmailError.network(e.localizedDescription)
             }
             let http = response as? HTTPURLResponse
             let status = http?.statusCode ?? 0
+            if status != 401 || attempt > 0 {
+                requests.note(call, status: status, bytes: data.count, error: (200..<300).contains(status) ? nil : Self.reason(data) ?? "")
+            }
             switch status {
             case 200..<300:
                 outcome = .ok
                 if T.self == Empty.self { return Empty() as! T }
                 do { return try JSONDecoder().decode(T.self, from: data) }
-                catch { throw GmailError.http(status, "unexpected response: \(error)") }
+                catch {
+                    AppLog.error("gmail", "\(call.method) \(call.path) · an answer that can't be read: \(error)")
+                    throw GmailError.http(status, "unexpected response: \(error)")
+                }
             case 401 where attempt == 0:
+                AppLog.info("gmail", "the access token was refused, getting a new one")
                 continue
             case 401:
                 throw GmailError.unauthorized(Self.reason(data) ?? "401")

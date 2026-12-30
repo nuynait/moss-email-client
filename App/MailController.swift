@@ -109,6 +109,15 @@ final class MailController: ObservableObject {
     private var stallNotified = false
     var windowInFront: () -> Bool = { false }
 
+    /// Something the person asked for failed: they see why, and the log keeps it.
+    func failed(_ area: String, _ text: String) {
+        notice = text
+        AppLog.error(area, text)
+    }
+
+    /// What was asked of Gmail since the last call; nil without a sign-in.
+    func requestTotals() -> RequestLog.Totals? { api?.requests.take() }
+
     struct UndoEntry {
         enum Kind { case archive, mossRemoved }
         var kind: Kind
@@ -151,17 +160,24 @@ final class MailController: ObservableObject {
         }.store(in: &cancellables)
         let ws = NSWorkspace.shared.notificationCenter
         ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            AppLog.info("mac", "goes to sleep")
             MainActor.assumeIsolated { self?.asleep = true }
         }
         ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            AppLog.info("mac", "awake")
             MainActor.assumeIsolated {
                 self?.asleep = false
                 self?.fetchSoon()
             }
         }
         let monitor = NWPathMonitor()
+        // macOS reports a path again and again without a change that matters here. (The handler runs on one queue.)
+        nonisolated(unsafe) var known = ""
         monitor.pathUpdateHandler = { [weak self] path in
             let up = path.status == .satisfied
+            let how = path.usesInterfaceType(.wifi) ? "Wi-Fi" : path.usesInterfaceType(.wiredEthernet) ? "cable" : path.usesInterfaceType(.cellular) ? "phone" : "other"
+            let now = up ? "network: \(how)\(path.isConstrained ? ", low data mode" : "")" : "no network"
+            if now != known { known = now; AppLog.info("mac", now) }
             Task { @MainActor in
                 guard let self else { return }
                 let wasDown = !self.online
@@ -211,9 +227,12 @@ final class MailController: ObservableObject {
         if engine != nil { stopSync(); engine = nil }
         closeIndex()
         do {
+            let start = Date()
             index = try MailIndex(path: df.path + "/" + MailIndex.fileName)
             indexRetries = 0
+            AppLog.info("library", "index open · \(AppLog.took(since: start))")
         } catch {
+            AppLog.warn("library", "the index didn't open, try \(indexRetries + 1): \(error)")
             // A disk that just came back can fail for a moment: try again a few times before saying so.
             if indexRetries < 3 {
                 indexRetries += 1
@@ -549,7 +568,9 @@ final class MailController: ObservableObject {
         fetching = true
         defer { fetching = false }
         do {
+            let start = Date()
             let added = try await engine.fetch()
+            if Date().timeIntervalSince(start) >= 5 { AppLog.info("fetch", "took \(AppLog.took(since: start))") }
             let arrived = await engine.takeArrivals()
             if !arrived.isEmpty { onArrivals?(arrived) }
             lastFetchAt = Date()
@@ -575,6 +596,7 @@ final class MailController: ObservableObject {
         filters.reload()
         reloadRows()
         checkStall()
+        ActivityLog.fetched(self)
     }
 
     /// The draft on screen, which is left alone here.
@@ -730,7 +752,10 @@ final class MailController: ObservableObject {
         searchGen &+= 1
         let q = localQuery.trimmingCharacters(in: .whitespaces)
         if q.isEmpty { localResults = nil; return }
-        showLocalResults((try? index.search(account: account.id, query: q, labelIds: searchLabelNames(account))) ?? [])
+        let start = Date()
+        let found = (try? index.search(account: account.id, query: q, labelIds: searchLabelNames(account))) ?? []
+        Self.logSearch(q, found.count, since: start)
+        showLocalResults(found)
     }
 
     /// The same search off the main thread, for typing: on a full mailbox one search held the main thread up to
@@ -745,12 +770,19 @@ final class MailController: ObservableObject {
         if q.isEmpty { localResults = nil; return }
         let names = searchLabelNames(account), accountId = account.id
         Task.detached(priority: .userInitiated) { [weak self] in
+            let start = Date()
             let found = (try? index.search(account: accountId, query: q, labelIds: names)) ?? []
+            Self.logSearch(q, found.count, since: start)
             await MainActor.run {
                 guard let self, self.searchGen == gen, self.searchActive else { return }
                 self.showLocalResults(found)
             }
         }
+    }
+
+    /// How many words, never which.
+    nonisolated static func logSearch(_ query: String, _ found: Int, since start: Date, where place: String = "this Mac") {
+        AppLog.info("search", "\(place): \(query.split(separator: " ").count) words, \(found) found · \(AppLog.took(since: start))")
     }
 
     /// Bumped by every search and by ending the search; a background search whose number is old is dropped.
@@ -931,7 +963,7 @@ final class MailController: ObservableObject {
                 for c in changed { try? await engine.pushLabels(threadId: c.id, add: c.add, remove: c.remove) }
                 pendingIds = await engine.pendingThreadIds
             } catch {
-                notice = "finished labels: \(error)"
+                failed("labels", "finished labels: \(error)")
             }
         }
     }
@@ -980,7 +1012,7 @@ final class MailController: ObservableObject {
             }
             for w in work {
                 do { try await engine.changeLabelsLocally(threadId: w.row.id, add: [], remove: w.remove) }
-                catch { notice = "archive: \(error)" }
+                catch { failed("labels", "archive: \(error)") }
             }
             reloadRows()
             hidden.subtract(gone)
@@ -994,7 +1026,7 @@ final class MailController: ObservableObject {
                 for await f in group where f { failed += 1 }
                 return failed
             }
-            if failures > 0 { notice = "archive: Gmail refused \(failures) of \(work.count) · they stay archived here" }
+            if failures > 0 { failed("labels", "archive: Gmail refused \(failures) of \(work.count) · they stay archived here") }
             pendingIds = await engine.pendingThreadIds
         }
     }
@@ -1015,7 +1047,7 @@ final class MailController: ObservableObject {
             do {
                 try await engine.changeLabels(threadId: row.id, add: tracked ? [] : [moss], remove: present)
                 notice = tracked ? "no longer tracked · u undo" : "tracked"
-            } catch { notice = "label: \(error)" }
+            } catch { failed("labels", "label: \(error)") }
             pendingIds = await engine.pendingThreadIds
             reloadRows()
         }
@@ -1168,8 +1200,11 @@ enum Notifier {
     static func post(id: String = UUID().uuidString, title: String, subtitle: String = "", body: String,
                      threadId: String? = nil, sound: Bool = false) {
         guard !UserDefaults.standard.bool(forKey: "previewOnly") else { return }
+        // Its id says what kind it is and which message it is about, never the text.
+        let kind = UUID(uuidString: id) == nil ? id : "general"
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            AppLog.info("notification", granted ? kind : "\(kind): not shown, macOS doesn't allow notifications for MOSS Mail")
             guard granted else { return }
             let content = UNMutableNotificationContent()
             content.title = title

@@ -233,6 +233,7 @@ final class MailMenuController: NSObject, NSMenuItemValidation {
 
     @objc private func runItem(_ sender: NSMenuItem) {
         guard let c = sender.representedObject as? MenuCommand, allowed(c) else { return }
+        AppLog.info("menu", sender.title)
         if let run = c.run { run(model) } else if let spec = c.spec { MailKeys.press(model, spec) }
     }
 

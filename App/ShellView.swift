@@ -337,6 +337,8 @@ struct BottomBar: View {
             case .mailFilters:
                 KeyHint("j", "k", label: "filter"); KeyHint("space", label: "skip download"); KeyHint("a", label: "all on/off")
                 KeyHint("c", label: "clean up"); KeyHint("⇧C", label: "clean up all"); KeyHint("o", label: "Gmail's filters")
+            case .diagnostics:
+                KeyHint("e", label: "export"); KeyHint("r", label: "report a problem"); KeyHint("o", label: "show the logs")
             case .account:
                 if mail.account != nil { KeyHint("x", label: "sign out") } else { KeyHint("↩", label: "sign in") }
             case .signatures:

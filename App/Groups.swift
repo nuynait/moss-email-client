@@ -111,7 +111,7 @@ final class GroupCenter: ObservableObject {
     func apply(_ result: ThreadGroups.LinkResult) -> ThreadGroup? {
         guard let store else { return nil }
         for id in result.delete { store.deleteGroup(id) }
-        do { for g in result.save { try store.saveGroup(g) } } catch { mail.notice = "saving the group: \(error)" }
+        do { for g in result.save { try store.saveGroup(g) } } catch { mail.failed("tracking", "saving the group: \(error)") }
         reload()
         return result.group
     }
@@ -129,7 +129,7 @@ final class GroupCenter: ObservableObject {
         g.sessionId = session.id
         g.agent = session.agent.rawValue
         g.model = session.model
-        do { try store.saveGroup(g) } catch { mail.notice = "saving the group: \(error)" }
+        do { try store.saveGroup(g) } catch { mail.failed("tracking", "saving the group: \(error)") }
         groups[gid] = g
     }
 

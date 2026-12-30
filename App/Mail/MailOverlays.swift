@@ -604,7 +604,7 @@ struct MailApprovalSheet: View {
         ForEach(ordered, id: \.offset) { item in
             let key = ApprovalOverlay.key(for: item.element.id, index: item.offset)
             MButton(title(item.element), kind: item.element.id == "ALLOW_ONCE" ? .primary : .normal, small: false,
-                    help: "\(title(item.element)) (\(key))") { answer(item.element.id) }
+                    help: "\(title(item.element)) (\(key))", logName: "Google's question, answer \(key)") { answer(item.element.id) }
         }
     }
 

@@ -179,7 +179,14 @@ Settings → General shows your version, has the switch for automatic updates, a
 
 **Your library is missing?** If it is on an external disk, plug the disk in. MOSS Mail waits and never writes your mail anywhere else.
 
-**Something is wrong?** Settings → General → **Export Logs…** (`e`) puts the logs of the last week into a zip file in a folder you choose. Send that file to the person who gave you MOSS Mail. The logs hold no mail text, no subjects, no addresses of other people and no sign-ins.
+**Something is wrong?** Report it on GitHub, soon after it happened, so that the logs still have it:
+
+1. Settings → **Diagnostics** → **Export Diagnostics…** (`e`) saves one zip in a folder you choose. It holds the logs of the last 7 days, the version of MOSS Mail, your Mac and your settings, and macOS's crash reports.
+2. **Report a Problem…** (`r`) opens the form on GitHub. Drop the zip there, and write **when it happened** (date and time on your Mac's clock) and **the steps that make it happen again**. All three are needed to find the cause.
+
+![Diagnostics in Settings](images/diagnostics.png)
+
+The zip never holds mail, subjects, names, addresses, what you searched for, names of files, or your sign-in. Everyone can read the form, so leave those out of what you write, and cover them in screenshots.
 
 ## Libraries and backups
 

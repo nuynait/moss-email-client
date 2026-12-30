@@ -9,7 +9,7 @@ import SwiftUI
 
 extension AppModel.SettingsTab {
     /// The toolbar's order in the Mail look.
-    static let mailOrder: [Self] = [.general, .account, .mailFilters, .sessions, .notifications, .integrations, .signatures, .editor]
+    static let mailOrder: [Self] = [.general, .account, .mailFilters, .sessions, .notifications, .integrations, .signatures, .editor, .diagnostics]
 
     var mailTitle: String {
         switch self {
@@ -21,6 +21,7 @@ extension AppModel.SettingsTab {
         case .integrations: return "Integrations"
         case .signatures: return "Signatures"
         case .editor: return "Editor"
+        case .diagnostics: return "Diagnostics"
         }
     }
 
@@ -34,6 +35,7 @@ extension AppModel.SettingsTab {
         case .integrations: return "puzzlepiece.extension"
         case .signatures: return "signature"
         case .editor: return "doc.text"
+        case .diagnostics: return "stethoscope"
         }
     }
 
@@ -48,6 +50,7 @@ extension AppModel.SettingsTab {
         case .integrations: return "integrations"
         case .signatures: return "signatures"
         case .editor: return "editor"
+        case .diagnostics: return "diagnostics"
         }
     }
 
@@ -414,6 +417,7 @@ struct MailSettingsPane: View {
         case .integrations: MSIntegrationsPane()
         case .signatures: MSSignaturesPane()
         case .editor: MSEditorPane()
+        case .diagnostics: MSDiagnosticsPane()
         }
     }
 }

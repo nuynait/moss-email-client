@@ -100,7 +100,11 @@ public actor RateBudget {
         inFlight -= 1
         switch outcome {
         case .ok:
-            if probing || pausedUntil != nil { pausedUntil = nil; probing = false }
+            if probing || pausedUntil != nil {
+                pausedUntil = nil
+                probing = false
+                AppLog.info("gmail", "Google answers again")
+            }
             consecutiveRefusals = 0
             lastRefusal = nil
         case .rateLimited(let retryAfter, let reason):
@@ -108,6 +112,7 @@ public actor RateBudget {
             probing = false
             let backoff = min(300, pow(2, Double(consecutiveRefusals))) * Double.random(in: 0.8...1.2)
             pausedUntil = now().addingTimeInterval(max(retryAfter ?? 0, backoff))
+            AppLog.warn("gmail", "Google asks to slow down (\(reason)): waiting \(Int(max(retryAfter ?? 0, backoff))) s, \(waiters.count) requests in line")
             lastRefusal = reason
         case .failed:
             if probing { probing = false }

@@ -479,7 +479,7 @@ extension AppModel {
             if let open = compose, open.record.draftId == r.draftId { open.reloadFromDisk() }
             mail.notice = next.map { "signature · \($0.name)" } ?? "no signature"
         } catch {
-            mail.notice = "signature: \(error)"
+            mail.failed("drafts", "signature: \(error)")
         }
     }
 }

@@ -36,6 +36,7 @@ func fail(_ message: String, _ code: Exit) -> Never {
 let args = Array(CommandLine.arguments.dropFirst())
 let settings = AppSettings.load()
 let folder = settings.dataFolder
+logThisCommand(args, folder: folder)
 
 switch args.first {
 case "status":

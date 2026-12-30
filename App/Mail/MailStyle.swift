@@ -182,10 +182,13 @@ struct MButton: View {
     var help: String?
     /// The key that does the same, shown faintly after the title ("↩", "⇧↩").
     var key: String?
+    /// What the log calls it, for a title that isn't the app's own words.
+    var logName: String?
     let action: () -> Void
 
     init(_ title: String, icon: String? = nil, kind: MSButtonKind = .normal, small: Bool = true, help: String? = nil,
-         key: String? = nil, action: @escaping () -> Void) {
+         key: String? = nil, logName: String? = nil, action: @escaping () -> Void) {
+        self.logName = logName
         self.title = title
         self.icon = icon
         self.kind = kind
@@ -196,7 +199,7 @@ struct MButton: View {
     }
 
     var body: some View {
-        Button(action: action) {
+        Button { ActivityLog.click(logName ?? (title.isEmpty ? help ?? "button" : title)); action() } label: {
             HStack(spacing: 6) {
                 if let icon { Image(systemName: icon).font(MS.font(small ? 11.5 : 12.5, .medium)) }
                 if !title.isEmpty { Text(title) }
@@ -220,7 +223,7 @@ struct IconButton: View {
     @State private var hovering = false
 
     var body: some View {
-        Button(action: action) {
+        Button { ActivityLog.click(help); action() } label: {
             Image(systemName: icon)
                 .font(MS.font(13, .medium))
                 .foregroundStyle(on ? MS.accent : MS.ink3)

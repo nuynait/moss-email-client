@@ -248,6 +248,7 @@ final class AgentSessions: ObservableObject {
     /// `fresh` is the full request, for an agent that no longer has the conversation.
     func ask(_ record: AgentSessionRecord, again: String, fresh: String) throws {
         if Self.preview { throw SessionError("previews don't start agent sessions") }
+        AppLog.info("session", "\(record.id) (\(record.agent.rawValue)) gets its next request, \(isLive(record) ? "running" : "stopped")")
         if isLive(record), opening[record.id] == nil { type(again, into: record); watch(record.id); return }
         var record = record
         let id = conversation(of: &record)
@@ -306,6 +307,7 @@ final class AgentSessions: ObservableObject {
         DispatchQueue.main.async { [weak self] in
             guard let self, var r = self.sessions.first(where: { $0.id == record.id }) else { return }
             let id = self.conversation(of: &r)
+            AppLog.info("session", "\(r.id) (\(r.agent.rawValue)) opens, \(id == nil ? "a new conversation" : "goes on where it was")")
             if let message { try? message.write(toFile: r.workdir + "/prompt.md", atomically: true, encoding: .utf8) }
             self.opening[r.id]?.resumes = id != nil
             SessionContext.refreshSkills(of: r)
@@ -345,6 +347,7 @@ final class AgentSessions: ObservableObject {
     func opened(_ id: String) {
         guard let o = opening[id], !o.ready else { return }
         opening[id]?.ready = true
+        AppLog.info("session", "\(id) on screen · \(AppLog.took(since: o.since))")
         if let r = sessions.first(where: { $0.id == id }), !Self.preview {
             UserDefaults.standard.set(Date().timeIntervalSince(o.since), forKey: "resumeSeconds-" + r.agent.rawValue)
         }
@@ -429,6 +432,7 @@ final class AgentSessions: ObservableObject {
         let job = hasJob?(r.id) ?? false
         guard let state else {
             // Its last screen is kept while a job still has to notice that it ended.
+            AppLog.info("session", "\(r.id) ended by itself" + ((panes[r.tmuxSession] ?? nil).map { ", exit \($0)" } ?? ""))
             if !job { watched[r.id] = nil; if panes[r.tmuxSession] != nil { stop(r) } }
             return
         }
@@ -441,7 +445,10 @@ final class AgentSessions: ObservableObject {
             let since = w.waitingSince ?? Date()
             w.waitingSince = since
             // Twice in a row, so a screen that is half drawn doesn't count.
-            if Date().timeIntervalSince(since) > 1, !needsYou.contains(r.id) { needsYou.insert(r.id) }
+            if Date().timeIntervalSince(since) > 1, !needsYou.contains(r.id) {
+                needsYou.insert(r.id)
+                AppLog.info("session", "\(r.id) waits for the person")
+            }
             w.due = Date().addingTimeInterval(Date().timeIntervalSince(since) > 10 ? 20 : 1.5)
             if !job, Date().timeIntervalSince(since) > Self.waitLimit { stop(r); return }
         } else {
@@ -547,6 +554,7 @@ final class AgentSessions: ObservableObject {
     /// opening the pane, or the thread's next summary, goes on from here.
     func stop(_ record: AgentSessionRecord) {
         if Self.preview { return }
+        AppLog.info("session", "\(record.id) stopped")
         forget(record)
         let store = store, id = record.id
         Self.changes.async { [weak self] in

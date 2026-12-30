@@ -208,8 +208,8 @@ enum UIScript {
         case "licenses": GuideWindow.openLicenses(model)
         case "whatsnew": GuideWindow.openWhatsNew(model)
         case "export":
-            // Export logs into a folder, without the Open panel and Finder.
-            LogExport.shared.export(model, to: URL(fileURLWithPath: arg), reveal: false)
+            // Export the diagnostics into a folder, without the Open panel and Finder.
+            Diagnostics.shared.export(model, to: URL(fileURLWithPath: arg), reveal: false)
         case "import":
             // Client files as the Open panel would give them, separated by commas.
             do { try model.mail.clientSetup.importFiles(arg.split(separator: ",").map(String.init)); lines.append("[import] ok") }
@@ -394,11 +394,12 @@ enum UIScript {
         let hints = MailHintState.shared
         hints.willHandle(e)
         defer { hints.didHandle(e) }
+        let line = ActivityLog.key(e, model, inText: inText, inEditor: inEditor)
         if noAnimation {
             var t = Transaction()
             t.disablesAnimations = true
-            if withTransaction(t, { model.handle(e, inText: inText, inEditor: inEditor) }) { model.look.noteInput(keys: true); return }
-        } else if model.handle(e, inText: inText, inEditor: inEditor) { model.look.noteInput(keys: true); return }
+            if withTransaction(t, { model.handle(e, inText: inText, inEditor: inEditor) }) { if let line { AppLog.info("key", line) }; model.look.noteInput(keys: true); return }
+        } else if model.handle(e, inText: inText, inEditor: inEditor) { if let line { AppLog.info("key", line) }; model.look.noteInput(keys: true); return }
         if flags.contains(.command), NSApp.mainMenu?.performKeyEquivalent(with: e) == true { return }
         if window.performKeyEquivalent(with: e) { return }
         window.sendEvent(e)

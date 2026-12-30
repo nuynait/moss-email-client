@@ -1,0 +1,15 @@
+name: An idea
+description: Something MOSS Mail should do, or do differently.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What would you like to do?
+      description: What you are trying to get done, and what stands in the way today. Everyone can read this page, so please no real names or mail.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it work?

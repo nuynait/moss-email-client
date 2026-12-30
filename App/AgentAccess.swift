@@ -279,6 +279,7 @@ final class AgentAccess: ObservableObject {
 
     private func resolve(_ id: String, _ choice: String?) {
         guard let c = waiters.removeValue(forKey: id) else { return }
+        if let a = queue.first(where: { $0.id == id }) { AppLog.info("agents", "Google's question about \(a.tool): \(choice ?? "no answer")") }
         queue.removeAll { $0.id == id }
         if approval?.id == id {
             approval = queue.first

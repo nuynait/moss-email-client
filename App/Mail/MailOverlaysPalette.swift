@@ -116,6 +116,8 @@ final class MailPalette: ObservableObject {
 
     func run(_ c: Command) {
         model?.paletteOpen = false
+        // A topic's title is mail.
+        AppLog.info("command", c.section == .topics ? "a topic" : c.id.hasPrefix("library:") ? "another library" : c.title)
         c.run()
     }
 
@@ -252,6 +254,8 @@ final class MailPalette: ObservableObject {
         }
         act("settings", "Settings…", "gearshape", key: "⌘,", .app, "preferences options account") { [weak m] in m?.openSettings() }
         act("help", "Keyboard shortcuts", "keyboard", key: "?", .app, "help keys") { [weak m] in m?.openHelp() }
+        act("diagnostics", "Export diagnostics…", "stethoscope", .app, "logs log zip bug crash problem environment version support") { [weak m] in m?.openDiagnostics() }
+        act("report", "Report a problem…", "exclamationmark.bubble", .app, "bug issue github crash feedback help support") { Diagnostics.report() }
         act("openLibrary", "Open library…", "folder", .app, "data folder switch another restore backup") { [weak m] in m?.openLibrary() }
         act("newLibrary", "New library…", "folder.badge.plus", .app, "data folder create empty") { [weak m] in m?.newLibrary() }
         act("backUpLibrary", "Back up library…", "externaldrive.badge.timemachine", .app, "data folder backup copy save export") { [weak m] in m?.backUpLibrary() }

@@ -4,7 +4,6 @@ import SwiftUI
 /// Settings (DESIGN.md §19). Phase 1: General works; the other tabs say what they will hold.
 struct SettingsView: View {
     @ObservedObject private var login = LoginItem.shared
-    @ObservedObject private var logs = LogExport.shared
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var folder: DataFolderMonitor
     @EnvironmentObject private var mail: MailController
@@ -73,6 +72,7 @@ struct SettingsView: View {
             case .sessions: sessionsPanel
             case .notifications: notificationsPanel
             case .integrations: IntegrationsPanel()
+            case .diagnostics: DiagnosticsPanel()
             case .signatures: SignaturesPanel()
             case .editor: editorPanel
             default: later
@@ -121,15 +121,7 @@ struct SettingsView: View {
                     .foregroundStyle(login.error == nil ? Theme.dimmer : Theme.red)
                     .onAppear { login.refresh() }
             }
-            row(.updates, "Updates") { UpdateLines() }
-            row(.logs, "Logs", last: true) {
-                HStack(spacing: 10) { KeyCap("e"); Text(logs.phase == .working ? "exporting…" : "export a zip").foregroundStyle(Theme.text) }
-                switch logs.phase {
-                case .done(let name): Text("saved as \(name)").foregroundStyle(Theme.green)
-                case .failed(let why): Text(why).foregroundStyle(Theme.red)
-                default: Text("the last 7 days, the app's settings and crash reports · no mail, no addresses").foregroundStyle(Theme.dimmer)
-                }
-            }
+            row(.updates, "Updates", last: true) { UpdateLines() }
             if let error = model.lastError {
                 Text(error).foregroundStyle(Theme.red).padding(18)
             }
@@ -528,7 +520,7 @@ struct SettingsView: View {
         case .sessions: text = "Default agent, model and effort, max concurrent sessions, auto-summary · phase 6"
         case .editor: text = "Wrap width 72, hard wrap on open, join on save, Neovim path · phase 3"
         case .notifications: text = "Draft ready, session needs you, new tracked reply, overdue, not fetching · phase 4"
-        case .general, .integrations, .signatures, .mailFilters: text = ""
+        case .general, .integrations, .signatures, .mailFilters, .diagnostics: text = ""
         }
         return Text(text).font(Theme.mono(13)).foregroundStyle(Theme.dimmer).padding(18)
     }

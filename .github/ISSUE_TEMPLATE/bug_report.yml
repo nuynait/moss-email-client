@@ -1,0 +1,71 @@
+name: Something doesn't work
+description: Report a problem with MOSS Mail. It needs the diagnostic zip, the time it happened, and the steps that make it happen again.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Three things are needed to find the cause: **the diagnostic zip**, **when it happened**, and **the steps that make it happen again**. Without them a report usually can't be followed up.
+
+        Everyone can read this page. Please don't write down real names, addresses or mail, and cover them in screenshots.
+  - type: upload
+    id: diagnostics
+    attributes:
+      label: Diagnostic zip
+      description: |
+        In MOSS Mail: **Settings → Diagnostics → Export Diagnostics…** (`e`). Export it soon after the problem: the logs go back 7 days.
+        It holds the logs, the version of the app, your Mac and your settings, and crash reports. It never holds mail, subjects, names, addresses or your sign-in.
+    validations:
+      required: true
+      accept: ".zip"
+  - type: input
+    id: when
+    attributes:
+      label: When it happened
+      description: Date and time as your Mac's clock showed it, to the minute if you can. This is how the right lines in the logs are found.
+      placeholder: "2026-12-29, 14:05, New York"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen again
+      description: Start from opening the app, one action on each line, with the keys or buttons you used. If it happened only once, write what you did just before.
+      placeholder: |
+        1. Open a tracked email
+        2. Press r and write a line
+        3. Press ⌘↩
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what you expected
+      placeholder: |
+        Happened: the draft closed and nothing was sent
+        Expected: the question "Send this email?"
+    validations:
+      required: true
+  - type: dropdown
+    id: again
+    attributes:
+      label: Does it happen again?
+      options:
+        - Every time
+        - Sometimes
+        - It happened once
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Filled in when you open this form from the app (Settings → Diagnostics → Report a Problem…).
+      placeholder: "MOSS Mail 1.0.1, macOS 26.2"
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Screenshots, with names and mail covered. If the app doesn't open at all, say so here.

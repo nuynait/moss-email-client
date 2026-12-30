@@ -282,6 +282,7 @@ final class InlineImagePreview: ObservableObject {
                 status = "Saved to Downloads as " + destination.lastPathComponent
             } catch {
                 status = "Couldn’t save: " + error.localizedDescription
+                AppLog.error("attachment", "image not saved: \(error)")
             }
             saving = false
         }

@@ -145,7 +145,10 @@ struct MSIntegrationsPane: View {
     /// What Settings → Integrations `↩` / `⌫` do around an install.
     private func run(_ action: () throws -> Void) {
         model.integrationError = nil
-        do { try action() } catch { model.integrationError = "\(error)" }
+        do { try action() } catch {
+            model.integrationError = "\(error)"
+            AppLog.error("agents", "skill or command not installed: \(error)")
+        }
         model.integrationsRevision += 1
     }
 }

@@ -126,6 +126,7 @@ final class GmailSearchController: ObservableObject {
         guard let api, let q = history.first(where: { $0.id == searchId })?.query else { return }
         let set = engine?.filters.load() ?? MailFilterSet()
         update(searchId) { $0.finishedAt = nil }
+        let asked = Date()
         task = Task {
             defer { if self.history.first(where: { $0.id == searchId })?.stopped == nil { self.task = nil } }
             do {
@@ -139,8 +140,10 @@ final class GmailSearchController: ObservableObject {
                 }
                 guard !Task.isCancelled else { return }
                 update(searchId) { $0.finishedAt = Date() }
+                MailController.logSearch(q, history.first { $0.id == searchId }?.results.count ?? 0, since: asked, where: "all of Gmail")
             } catch {
                 guard !Task.isCancelled else { return }
+                AppLog.error("search", "all of Gmail: \(error)")
                 update(searchId) {
                     $0.error = "\(error)"
                     $0.finishedAt = Date()
@@ -257,6 +260,7 @@ final class GmailSearchController: ObservableObject {
                     setState(id, n > 0 ? .downloaded : .notFound)
                 } catch {
                     setState(id, .failed("\(error)"))
+                    AppLog.error("fetch", "thread \(id) not downloaded: \(error)")
                 }
             }
         }

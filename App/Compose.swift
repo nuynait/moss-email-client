@@ -160,8 +160,10 @@ final class ComposeModel: ObservableObject {
             field = nil
             vim = session
             onVimChanged?(true)
+            AppLog.info("drafts", "\(record.draftId) in Vim")
         } catch {
             vimMissing = "Vim did not start: \(error)"
+            AppLog.error("drafts", "Vim did not start: \(error)")
         }
     }
 
@@ -216,6 +218,7 @@ final class ComposeModel: ObservableObject {
             return true
         } catch {
             self.error = "not saved: \(error)"
+            AppLog.error("drafts", "\(record.draftId) not saved: \(error)")
             return false
         }
     }
@@ -244,6 +247,7 @@ final class ComposeModel: ObservableObject {
                 record = try store.save(r, body: nil, by: "user")
             } catch {
                 self.error = "not attached: \(error)"
+                AppLog.error("drafts", "\(record.draftId) not attached: \(error)")
             }
         }
     }
@@ -303,6 +307,7 @@ final class SendController: ObservableObject {
         hold = Hold(draftId: draftId, subject: r.subject.isEmpty ? "(no subject)" : r.subject,
                     recipients: "to \(names.count) \(names.count == 1 ? "person" : "people") · " + names.prefix(3).joined(separator: ", "),
                     started: Date(), track: track, remaining: Self.holdSeconds)
+        AppLog.info("send", "\(draftId) waits \(Int(Self.holdSeconds)) s before it goes out")
         task = Task { [weak self] in await self?.countDown() }
     }
 
@@ -323,6 +328,7 @@ final class SendController: ObservableObject {
         task?.cancel()
         task = nil
         hold = nil
+        AppLog.info("send", "\(h.draftId) called back in time")
         try? mail.drafts?.setStatus(h.draftId, .draft)
         reopen?(h.draftId)
         quitAfterSend?(false)

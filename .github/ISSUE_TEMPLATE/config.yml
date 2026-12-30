@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: How do I…?
+    url: https://github.com/nuynait/moss-email-client/blob/master/Guide/guide.md
+    about: The guide explains the setup and every part of the app, and what to do when something doesn't work.

@@ -101,6 +101,14 @@ public struct EventLog: Sendable {
         defer { close(fd) }
         let written = data.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
         guard written == data.count else { throw DataFolderUnavailable(path: path, problem: .notWritable) }
+        Self.log(event)
+    }
+
+    /// The same step in the app's own log, by ids and counts only.
+    private static func log(_ e: Event) {
+        let known = ["draftId", "threadId", "sessionId", "rev", "version", "kind", "agent", "tool", "outcome", "on", "filters", "ticked"]
+        let details = known.compactMap { k in e.fields[k].flatMap { $0.isEmpty ? nil : "\(k) \($0)" } }
+        AppLog.info("event", ([e.type + (e.by.map { " by \($0)" } ?? "")] + details).joined(separator: " · "))
     }
 
     public func read(since: Date? = nil) -> [Event] {

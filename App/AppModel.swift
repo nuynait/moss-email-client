@@ -41,7 +41,7 @@ final class AppModel: ObservableObject {
 
     enum SettingsTab: Int, CaseIterable {
         // The app's settings, then the account's (each account will have its own group, DESIGN.md §38).
-        case general, sessions, editor, notifications, mailFilters, integrations, account, signatures
+        case general, sessions, editor, notifications, mailFilters, integrations, diagnostics, account, signatures
 
         /// Belongs to the signed-in account rather than to the app.
         var isAccount: Bool { self == .account || self == .signatures }
@@ -55,19 +55,22 @@ final class AppModel: ObservableObject {
             case .notifications: return "Notifications"
             case .mailFilters: return "Mail filters"
             case .integrations: return "Integrations"
+            case .diagnostics: return "Diagnostics"
             case .signatures: return "Signatures"
             }
         }
     }
 
     /// Rows of Settings → General, in keyboard order.
-    enum GeneralRow: Int, CaseIterable { case dataFolder, replyWindow, fetchInterval, menuBar, openAtLogin, updates, logs }
+    enum GeneralRow: Int, CaseIterable { case dataFolder, replyWindow, fetchInterval, menuBar, openAtLogin, updates }
 
     static let tabNames = ["inbox", "tracked", "waiting", "drafts", "sent", "all", "sessions", "search", "finished"]
     /// 9:finished shows Done or Cancelled (`v` switches).
     @Published var finishedKind: TrackStatus = .done
 
-    @Published var screen: Screen = .tab(1)
+    @Published var screen: Screen = .tab(1) {
+        didSet { if screen != oldValue { AppLog.info("screen", screen.logName) } }
+    }
     @Published var showHelp = false
     /// The help page's search and key lookup (DESIGN.md §40).
     let help = HelpState()
@@ -125,7 +128,7 @@ final class AppModel: ObservableObject {
     }
 
     func saveSignatures() {
-        do { try signatureStore?.saveSignatures(signatures) } catch { mail.notice = "signatures: \(error)" }
+        do { try signatureStore?.saveSignatures(signatures) } catch { mail.failed("settings", "signatures: \(error)") }
         signatures = signatureStore?.loadSignatures() ?? signatures
     }
 
@@ -215,7 +218,7 @@ final class AppModel: ObservableObject {
                 labelDraft = []
                 mail.notice = migrate ? "tracking labels migrated" : "tracking labels applied as is"
             } catch {
-                mail.notice = "tracking labels: \(error)"
+                mail.failed("labels", "tracking labels: \(error)")
             }
             labelBusy = nil
             tracking.refresh()
@@ -761,6 +764,7 @@ final class AppModel: ObservableObject {
             case .notifications: return "settingsNotifications"
             case .mailFilters: return "settingsFilters"
             case .integrations: return "settingsIntegrations"
+            case .diagnostics: return "settingsDiagnostics"
             case .account: return "settingsAccount"
             case .signatures: return "settingsSignatures"
             }
@@ -1106,7 +1110,7 @@ final class AppModel: ObservableObject {
             try drafts.create(r, body: newDraftBody)
             openDraft(r.draftId, fresh: true)
         } catch {
-            mail.notice = "no draft: \(error)"
+            mail.failed("drafts", "no draft: \(error)")
         }
     }
 
@@ -1226,7 +1230,7 @@ final class AppModel: ObservableObject {
             try mail.saveAccount(a)
             mail.notice = a.trackSent == true ? "sent emails are tracked by default" : "sent emails are not tracked by default"
         } catch {
-            mail.notice = "not saved: \(error)"
+            mail.failed("settings", "not saved: \(error)")
         }
     }
 
@@ -1280,7 +1284,7 @@ final class AppModel: ObservableObject {
             confirm = c
             mail.notice = next.map { "signature · \($0.name)" } ?? "no signature"
         } catch {
-            mail.notice = "signature: \(error)"
+            mail.failed("drafts", "signature: \(error)")
         }
     }
 
@@ -1314,7 +1318,7 @@ final class AppModel: ObservableObject {
             try mail.drafts?.delete(d.draftId, by: "user")
             mail.notice = "draft deleted"
         } catch {
-            mail.notice = "not deleted: \(error)"
+            mail.failed("drafts", "not deleted: \(error)")
         }
         reloadDrafts()
     }
@@ -1377,6 +1381,7 @@ final class AppModel: ObservableObject {
             lastError = nil
         } catch {
             lastError = "\(error)"
+            AppLog.error("library", "not made: \(error)")
         }
     }
 
@@ -1422,7 +1427,7 @@ final class AppModel: ObservableObject {
         mail.notice = "downloading, then tracking…"
         Task {
             do { _ = try await mail.setTracked(id, true); mail.notice = "downloaded and tracked" }
-            catch { mail.notice = "\(error)" }
+            catch { mail.failed("tracking", "\(error)") }
         }
     }
 
@@ -2339,7 +2344,6 @@ final class AppModel: ObservableObject {
             case "u": Updates.shared.press()
             case "a": toggleAutomaticUpdates()
             case "l": LoginItem.shared.toggle()
-            case "e": LogExport.shared.ask(self)
             case "o": openLibrary()
             case "n": newLibrary()
             case "b": backUpLibrary()
@@ -2353,13 +2357,13 @@ final class AppModel: ObservableObject {
                     case .dataFolder: openLibrary()
                     case .replyWindow: cycleReplyWindow()
                     case .openAtLogin: LoginItem.shared.toggle()
-                    case .logs: LogExport.shared.ask(self)
                     case .updates: Updates.shared.press()
                     default: break
                     }
                 }
             }
         case .mailFilters: _ = mail.filters.handleKey(chars, isReturn: isReturn)
+        case .diagnostics: _ = diagnosticsKey(chars)
         case .sessions:
             switch chars {
             case "j": sessionsRow = min(3, sessionsRow + 1)
@@ -2424,6 +2428,7 @@ final class AppModel: ObservableObject {
                     }
                 } catch {
                     integrationError = "\(error)"
+                    AppLog.error("agents", "skill or command not installed: \(error)")
                 }
                 integrationsRevision += 1
             }

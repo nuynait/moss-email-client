@@ -30,12 +30,14 @@ final class AppLogTests: XCTestCase {
         log.write(.info, "app", "next day")
         log.finish()
         XCTAssertEqual(AppLog.files(DataFolder(path: dir)).map { ($0 as NSString).lastPathComponent }, ["2026-12-29.log", "2026-12-30.log"])
+        let off = AppLog.stamp(clock.now).suffix(6)
+        XCTAssertNotNil(off.range(of: #"^[+-]\d\d:\d\d$"#, options: .regularExpression))
         XCTAssertEqual(text(), """
-        2026-12-29 23:59:50 info  app · started
-        2026-12-29 23:59:50 ERROR fetch · no network
-        2026-12-29 23:59:50 info  log · the line before came 3 more times
-        2026-12-29 23:59:50 info  fetch · works again
-        2026-12-30 00:00:10 info  app · next day
+        2026-12-29 23:59:50.000\(off) info  app · started
+        2026-12-29 23:59:50.000\(off) ERROR fetch · no network
+        2026-12-29 23:59:50.000\(off) info  log · the line before came 3 more times
+        2026-12-29 23:59:50.000\(off) info  fetch · works again
+        2026-12-30 00:00:10.000\(off) info  app · next day
 
         """)
     }
@@ -52,9 +54,38 @@ final class AppLogTests: XCTestCase {
         log.finish()
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir))
         try FileManager.default.moveItem(atPath: away, toPath: dir)
+        XCTAssertTrue(log.waiting().contains("folder · gone"))
         log.use(DataFolder(path: dir))
         log.finish()
         XCTAssertTrue(text().contains("folder · gone"))
+        XCTAssertEqual(log.waiting(), "")
+        // Told that the folder can't be used, it writes nothing there, whatever is at that place.
+        log.hold()
+        log.write(.info, "app", "two")
+        log.finish()
+        XCTAssertFalse(text().contains("two"))
+        XCTAssertTrue(log.waiting().contains("app · two"))
+    }
+
+    func testADayStopsGrowing() throws {
+        let clock = TestClock()
+        clock.now = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 9))!
+        let file = dir + "/logs/2026-12-29.log"
+        try FileManager.default.createDirectory(atPath: dir + "/logs", withIntermediateDirectories: true)
+        try Data(repeating: 0x0A, count: AppLog.dayLimit - 10).write(to: URL(fileURLWithPath: file))
+        let log = AppLog { clock.now }
+        log.use(DataFolder(path: dir))
+        log.write(.info, "app", "one")
+        log.write(.error, "app", "two")
+        log.write(.info, "app", "three")
+        log.finish()
+        let new = text().trimmingCharacters(in: .newlines).split(separator: "\n").map { $0.dropFirst(30) }
+        XCTAssertEqual(new, ["info  app · one", "ERROR app · two", "WARN  log · today's file is full: only warnings and errors from here"])
+        // The next day has its own file.
+        clock.now += 86_400
+        log.write(.info, "app", "four")
+        log.finish()
+        XCTAssertTrue(text().contains("info  app · four"))
     }
 
     func testKeepsAWeek() throws {
@@ -64,6 +95,9 @@ final class AppLogTests: XCTestCase {
         try Data("mine".utf8).write(to: URL(fileURLWithPath: logs + "/notes.txt"))
         AppLog.removeOld(in: logs, now: Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 9))!)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: logs).sorted(), ["2026-12-23.log", "2026-12-28.log", "notes.txt"])
+        // An export on a day the app hasn't written yet leaves the older ones out too.
+        let later = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 9))!
+        XCTAssertEqual(AppLog.files(DataFolder(path: dir), now: later).map { ($0 as NSString).lastPathComponent }, ["2026-12-28.log"])
     }
 
     func testNothingPrivate() {
@@ -79,6 +113,31 @@ final class AppLogTests: XCTestCase {
                        "GET https://gmail.googleapis.com/gmail/v1/users/me/messages?… failed")
         XCTAssertEqual(c("error code: -1009, status=503, thread 1a209217bd9d5297"), "error code: -1009, status=503, thread 1a209217bd9d5297")
         XCTAssertEqual(c("one\ntwo"), "one ⏎ two")
+        // The person's files, by what they are called.
+        XCTAssertEqual(c("The file “Offer Juniper 2027.pdf” couldn’t be opened."), "The file “….pdf” couldn’t be opened.")
+        XCTAssertEqual(c("{NSFilePath=/Users/robin/Downloads/Offer for Omar.pdf, NSUnderlyingError=x}"), "{NSFilePath=~/Downloads/…, NSUnderlyingError=x}")
+        XCTAssertEqual(c("no space at /Volumes/Robin's Disk/mail/index.sqlite"), "no space at /Volumes/<disk>/mail/index.sqlite")
+        XCTAssertEqual(AppLog.clean("can't write /Volumes/Big/Mail/accounts/a-1/drafts/d-2/attachments/Offer.pdf", home: home, library: "/Volumes/Big/Mail"),
+                       "can't write <library>/accounts/a-1/drafts/d-2/attachments/…")
+        XCTAssertEqual(c("moved to /Users/omar/Applications and \\/Users\\/omar\\/x, /Users/Shared/y"), "moved to ~/Applications and ~\\/x, /Users/Shared/y")
+        XCTAssertEqual(c("client 12345-abc9.apps.googleusercontent.com refused"), "client <client> refused")
+    }
+
+    func testRequests() {
+        func call(_ path: String, _ method: String = "GET", byPerson: Bool = false) -> RequestLog.Call {
+            var r = URLRequest(url: URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/\(path)")!)
+            r.httpMethod = method
+            return RequestLog.Call(r, units: 10, byPerson: byPerson)
+        }
+        XCTAssertEqual(call("threads?q=subject:pay%20raise&maxResults=30").path, "threads")
+        XCTAssertEqual(call("messages/18c/attachments/ANGjdJ8w").path, "messages/18c/attachments/…")
+        let log = RequestLog()
+        log.note(call("history"), status: 200, bytes: 300, error: nil)
+        log.note(call("history"), status: 0, bytes: 0, error: "offline")
+        log.note(call("threads/18c/modify", "POST"), status: 200, bytes: 200, error: nil)
+        let t = log.take()
+        XCTAssertEqual([t.requests, t.failed, t.bytes, t.units], [3, 1, 500, 30])
+        XCTAssertEqual(log.take(), RequestLog.Totals())
     }
 }
 

@@ -86,6 +86,12 @@ The mainline is `master`. Use Conventional Commits (`feat:`, `fix:`, `docs:`,
    `accounts/<account-id>/`. Never write account-less global mail state.
 6. **App-owned sessions leave no history behind** when the user archives them.
 
+## Logs
+
+A new feature writes to the log what it did, how long it took and what failed (`AppLog.info/warn/error`,
+`MailController.failed` for errors people see). Ids, counts and times only: no subjects, names, addresses, search words,
+typed text or file names. People attach these logs to public issues (DESIGN.md §43.9).
+
 ## Secrets
 
 Never commit OAuth client secrets, tokens, `.env` files or credential JSON. The OAuth client file and tokens stay outside

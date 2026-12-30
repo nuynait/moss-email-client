@@ -328,7 +328,6 @@ extension KeySheet {
             KeyEntry("l", "open at login: on / off (both looks)"),
             KeyEntry("u", "check for updates · download · restart into a ready one (both looks)"),
             KeyEntry("a", "update automatically: on / off (both looks)"),
-            KeyEntry("e", "export logs: a zip in a folder you pick (both looks)"),
         ]),
         KeySection("settingsSessions", "Settings · Sessions", [
             KeyEntry("↩", "summary agent: choose it · automatic summaries: on / off"),
@@ -359,6 +358,11 @@ extension KeySheet {
         KeySection("settingsIntegrations", "Settings · Integrations", [
             KeyEntry("↩", "install: the mossmail command, or the Gmail skill for an agent"),
             KeyEntry("⌫", "remove the Gmail skill link"),
+        ]),
+        KeySection("settingsDiagnostics", "Settings · Diagnostics", note: "both looks", [
+            KeyEntry("e", "export the diagnostics: a zip in a folder you pick"),
+            KeyEntry("r", "report a problem: the form on GitHub"),
+            KeyEntry("o", "show the log files in Finder"),
         ]),
         KeySection("settingsAccount", "Settings · Account", [
             KeyEntry("↩", "rename the tracking label (signed out: sign in)"),

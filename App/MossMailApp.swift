@@ -38,7 +38,8 @@ struct MossMailApp: App {
                 Button("What's New") { GuideWindow.openWhatsNew(delegate.model) }
                 Button("Keyboard Shortcuts") { delegate.model.showMainWindow(); delegate.model.openHelp() }
                 Divider()
-                Button("Export Logs…") { LogExport.shared.ask(delegate.model) }
+                Button("Diagnostics…") { delegate.model.openDiagnostics() }
+                Button("Report a Problem…") { Diagnostics.report() }
                 Button("Licenses") { GuideWindow.openLicenses(delegate.model) }
             }
         }
@@ -53,7 +54,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SettingsCarryOver.runAtLaunch()
         if !MoveToApplications.applies, !LibraryPanels.chooseAtLaunch() { exit(0) }
         LibraryKeeper.shared.start()
-        LogExport.started()
+        Diagnostics.started()
+        ActivityLog.start()
         return AppModel()
     }()
     private lazy var mainWindow = MainWindowController(model: model)
@@ -96,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             mainWindow.show(activate: shouldActivateOnOpen)
         }
+        DispatchQueue.main.async { ActivityLog.launched() }
         Updates.shared.isQuiet = { [weak self] in self?.isQuiet ?? false }
         // Not part of the launch itself.
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { Updates.shared.start() }
@@ -126,7 +129,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let inText = (window.firstResponder as? NSTextView)?.isEditable == true
             // The draft editor and the agent pane get every key except the app's ⌘ shortcuts.
             let inEditor = window.firstResponder is VimTerminalView || window.firstResponder is AgentTerminalView
+            let line = ActivityLog.key(event, self.model, inText: inText, inEditor: inEditor)
             guard self.model.handle(event, inText: inText, inEditor: inEditor) else { return event }
+            if let line { AppLog.info("key", line) }
             self.model.look.noteInput(keys: true)
             return nil
         }
@@ -213,7 +218,8 @@ extension AppDelegate {
             model.mail.sessions.stopIdleForQuit()
             LibraryKeeper.shared.save()
         }
-        LogExport.ended()
+        ActivityLog.sumUp(model.mail)
+        Diagnostics.ended()
     }
 }
 

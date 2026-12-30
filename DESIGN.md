@@ -2267,15 +2267,28 @@ How it works:
   there.
 - Steps for a release: `docs/releasing.md`.
 
-### 43.9 Logs and signing out (built 2026-12-29)
+### 43.9 Logs, diagnostics and signing out (built 2026-12-29)
 
-- One log file per day in `<data folder>/logs`, kept for 7 days. No mail text, subjects, other people's addresses or
-  tokens. What happens while the folder is missing is written when it is back.
-- Settings → General → **Export logs** (`e`) asks for a folder and saves a zip with the version, the settings, the
-  logs and macOS's crash reports for the app.
-- Written by `AppLog` (Core), off the main thread; it also takes addresses, tokens, the question part of links and
-  the home folder's name out of error messages. The same line again only counts up. A run that didn't end normally
-  is named at the next start.
+- One log file per day in `<data folder>/logs`, kept for 7 days (`AppLog`, Core, off the main thread). Every line goes
+  to the file at once, with milliseconds and the distance from UTC. A day stops at 10 MB (warnings and errors at 20),
+  so a week fits into a file GitHub takes. The same line again only counts up.
+- **What is in it:** start, quit and a run that didn't end normally; screens, keys, buttons, menu items and commands
+  used; every request to Gmail that a person waits for, that changes something, that fails or takes 5 s; fetches that
+  brought something; label changes, drafts, sends, tracking changes; agent sessions, summaries and `mossmail` commands
+  with their times; network, sleep, updates, changed settings; moments when the window didn't react (0.4 s and up); once
+  an hour memory, CPU and the sums of all requests.
+- **What is never in it:** mail text, subjects, names, addresses, search words, typed text, file names, tokens. Callers
+  pass ids, counts and times. A key is noted only while no text field, editor, search or agent has the keyboard, or
+  with ⌘. `AppLog.clean` also takes addresses, tokens, the question part of links, home folders and names of files out of
+  error messages. A new log line keeps to this; an error that a person sees goes through `MailController.failed`.
+- While the data folder is away, nothing is written to it: up to 2,000 lines wait in memory.
+- Settings → **Diagnostics** (both looks) has the two steps for a problem: `e` exports, `r` opens the form on GitHub with
+  the version filled in; `o` shows the log files. Help menu and ⌘K lead there too.
+- The zip: `logs/` (the last 7 days), `environment.txt` (version, Mac, macOS, displays, library and its disk, account
+  kind, counts, agents and their versions, the settings in a fixed list) and `crash reports/` (macOS's, 30 days). All
+  of it goes through `clean` once more. Nothing is ever sent by itself.
+- GitHub: `.github/ISSUE_TEMPLATE/bug_report.yml` requires the zip, the time and the steps. The repo is public, so are
+  the reports: the zip has to stay fit for that.
 - Signing out removes the app's sign-in and the agents'. It asks whether to keep (default) or delete the mail on
   this Mac, and lists what exists only here: unsent drafts, tracking notes, summaries, linked topics, signatures,
   agent conversations. Gmail and the Google client files stay as they are.

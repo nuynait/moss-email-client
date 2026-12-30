@@ -110,14 +110,21 @@ extension AppModel {
 
     /// Bare keys in the Mail look's Settings window, for the panes that have them.
     func settingsWindowKey(_ chars: String, isReturn: Bool) -> Bool {
+        let tab = settingsTab.title
+        guard settingsWindowAction(chars, isReturn: isReturn) else { return false }
+        AppLog.info("key", "settings \(tab) · \(isReturn ? "↩" : chars == " " ? "space" : chars)")
+        return true
+    }
+
+    private func settingsWindowAction(_ chars: String, isReturn: Bool) -> Bool {
         if signOutAsk != nil { handleSignOut(chars: chars, isEscape: false, isReturn: isReturn); return true }
         switch settingsTab {
         case .mailFilters: return mail.filters.handleKey(chars, isReturn: isReturn)
+        case .diagnostics: return diagnosticsKey(chars)
         case .account where chars == "x": askSignOut(); return true
         case .general where chars == "l": LoginItem.shared.toggle(); return true
         case .general where chars == "u": Updates.shared.press(); return true
         case .general where chars == "a": toggleAutomaticUpdates(); return true
-        case .general where chars == "e": LogExport.shared.ask(self); return true
         case .general where chars == "o": openLibrary(); return true
         case .general where chars == "n": newLibrary(); return true
         case .general where chars == "b": backUpLibrary(); return true

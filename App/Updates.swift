@@ -24,7 +24,14 @@ final class Updates: NSObject, ObservableObject {
         case failed(String)
     }
 
-    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var phase: Phase = .idle {
+        didSet {
+            switch (oldValue, phase) {
+            case (.downloading, .downloading), (.failed, .failed), (.idle, .idle): break
+            default: if phase != oldValue { AppLog.info("update", line) }
+            }
+        }
+    }
     @Published private(set) var automatic = true
     @Published private(set) var lastCheck: Date?
 
@@ -299,7 +306,10 @@ extension Updates: SPUUpdaterDelegate {
 
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
         lastCheck = updater.lastUpdateCheckDate
-        guard let e = error as NSError?, e.code != Int(SUError.noUpdateError.rawValue) else { return }
+        guard let e = error as NSError?, e.code != Int(SUError.noUpdateError.rawValue) else {
+            AppLog.info("update", "looked for a new version" + (error == nil ? "" : ": nothing newer"))
+            return
+        }
         AppLog.shared.write(.warn, "update", "check: \(e.localizedDescription) (\(e.code))")
     }
 }

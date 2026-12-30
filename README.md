@@ -107,6 +107,18 @@ You need a Mac with Apple silicon, macOS 26 or later, and a Gmail or Google Work
 five minutes: the **[guide](Guide/guide.md)** has every step with pictures, and the app opens the same guide at the
 step you are on.
 
+## Report a problem
+
+[Open an issue](https://github.com/nuynait/moss-email-client/issues/new/choose). These three have to be in it, because
+without them the cause usually can't be found:
+
+1. **The diagnostic zip.** Settings → Diagnostics → **Export Diagnostics…** (`e`), soon after it happened.
+2. **When it happened**, with date and time.
+3. **The steps** that make it happen again.
+
+The zip holds the app's logs of the last 7 days, the version, your Mac and your settings, and crash reports. It never
+holds mail, subjects, names, addresses or your sign-in.
+
 ---
 
 **Working on the code?** [AGENTS.md](AGENTS.md) has the build, test and install commands, [DESIGN.md](DESIGN.md) is the

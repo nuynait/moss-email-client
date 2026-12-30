@@ -217,7 +217,7 @@ extension AppModel {
                 reloadDrafts()
             } catch {
                 versionsView = nil
-                mail.notice = "not rolled back: \(error)"
+                mail.failed("drafts", "not rolled back: \(error)")
             }
         }
     }

@@ -98,6 +98,7 @@ public actor SyncEngine {
         try await flushPending()
         var sync = store.loadSync()
         if sync.historyId == nil {
+            AppLog.info("fetch", "first download starts")
             let profile = try await api.profile()
             sync.historyId = profile.historyId
             sync.firstSyncStartedAt = Date()
@@ -146,7 +147,10 @@ public actor SyncEngine {
         let missing = ids.filter { !index.contains(account: account.id, threadId: $0) }
         progress.total = missing.count
         report()
+        let start = Date()
+        AppLog.info("fetch", "inbox and tracked: \(ids.count) threads, \(missing.count) to download")
         try await downloadAll(missing, origin: .sync, priority: .user)
+        AppLog.info("fetch", "inbox and tracked: done · \(AppLog.took(since: start))")
     }
 
     /// The rest of the last 90 days, without the mail of ticked filters (they become exclusions in the search, so it
@@ -162,6 +166,7 @@ public actor SyncEngine {
         progress.phase = .backfill
         report()
         for _ in 0..<pages {
+            let start = Date()
             let page = try await api.listThreads(query: query, labelIds: [], pageToken: sync.backfillPageToken,
                                                  maxResults: 100, priority: .background)
             let missing = (page.threads ?? []).map(\.id).filter { !index.contains(account: account.id, threadId: $0) }
@@ -172,6 +177,8 @@ public actor SyncEngine {
             sync.backfillPageToken = page.nextPageToken
             if page.nextPageToken == nil { sync.backfillDone = true }
             try store.saveSync(sync)
+            AppLog.info("fetch", "older mail: \(page.threads?.count ?? 0) threads, \(missing.count) downloaded · \(AppLog.took(since: start))"
+                + (sync.backfillDone ? " · all older mail is here, \(index.threadCount(account: account.id)) threads" : ""))
             if sync.backfillDone { break }
         }
         progress.firstSyncDone = sync.firstSyncDone
@@ -199,6 +206,7 @@ public actor SyncEngine {
     func incremental() async throws -> Int {
         var sync = store.loadSync()
         guard let start = sync.historyId else { return 0 }
+        let began = Date()
         progress.phase = .incremental
         var records: [Gmail.History] = []
         var latest = start
@@ -212,7 +220,10 @@ public actor SyncEngine {
             } while token != nil
         } catch GmailError.notFound {
             // History too old (e.g. a long time unplugged): re-list recent threads instead of everything.
+            let start = Date()
+            AppLog.info("fetch", "away for too long for Gmail's list of changes: comparing the recent mail")
             let added = try await relist(since: sync.lastSuccessAt)
+            AppLog.info("fetch", "compared · \(added) messages downloaded · \(AppLog.took(since: start))")
             let profile = try await api.profile()
             sync = store.loadSync()
             sync.historyId = profile.historyId
@@ -322,6 +333,11 @@ public actor SyncEngine {
         sync = store.loadSync()
         sync.historyId = latest
         try store.saveSync(sync)
+        if !records.isEmpty {
+            let added = addedByThread.values.reduce(0) { $0 + $1.count }, gone = deleted.values.reduce(0) { $0 + $1.count }
+            AppLog.info("fetch", "changes in Gmail: \(added) new messages in \(addedByThread.count) threads, \(labelOnly.count) threads with other labels, "
+                + "\(gone) deleted · \(newMessages) messages stored, \(arrivals.count) in the inbox · \(AppLog.took(since: began))")
+        }
         return newMessages
     }
 
@@ -456,7 +472,10 @@ public actor SyncEngine {
                                       references: draft.references, quoted: quoted, forward: draft.kind == .forward,
                                       attachments: files)
         // Gmail keeps a reply in its thread when In-Reply-To/References and the subject match.
-        let ref = try await api.send(raw: MimeBuilder.build(message), threadId: draft.kind == .reply ? draft.threadId : nil)
+        let raw = MimeBuilder.build(message), start = Date()
+        AppLog.info("send", "\(draft.kind.rawValue) \(draftId): \(draft.recipientCount) recipients, \(files.count) attachments, \(AppLog.size(raw.count))")
+        let ref = try await api.send(raw: raw, threadId: draft.kind == .reply ? draft.threadId : nil)
+        AppLog.info("send", "sent \(draftId) as \(ref.id) in thread \(ref.threadId) · \(AppLog.took(since: start))")
         try drafts.recordSent(draft, body: body, gmailMessageId: ref.id, threadId: ref.threadId, tracked: track)
         if let track, !readOnly {
             let labels = store.loadThread(ref.threadId)?.labelIds ?? []
@@ -489,13 +508,18 @@ public actor SyncEngine {
         } catch let e as GmailError where e.isTransient {
             pending.append(PendingLabelChange(threadId: threadId, add: add, remove: remove, at: Date()))
             try savePending()
+            AppLog.warn("labels", "thread \(threadId) waits for Gmail, \(pending.count) in line: \(e)")
         }
     }
 
     public var pendingThreadIds: Set<String> { Set(pending.map(\.threadId)) }
 
     func applyLocally(threadId: String, add: [String], remove: [String]) throws {
-        guard let thread = store.loadThread(threadId) else { return }
+        guard let thread = store.loadThread(threadId) else {
+            AppLog.warn("labels", "thread \(threadId) isn't on this Mac")
+            return
+        }
+        AppLog.info("labels", "thread \(threadId): " + (add.map { "+" + $0 } + remove.map { "-" + $0 }).joined(separator: " "))
         var messages = store.loadMessages(of: thread)
         for i in messages.indices {
             var l = messages[i].labelIds.filter { !remove.contains($0) }
@@ -507,6 +531,8 @@ public actor SyncEngine {
 
     func flushPending() async throws {
         guard !pending.isEmpty, !readOnly else { return }
+        let waiting = pending.count
+        defer { if pending.count < waiting { AppLog.info("labels", "\(waiting - pending.count) changes that waited are in Gmail now, \(pending.count) left") } }
         while let first = pending.first {
             do { try await api.modifyThread(id: first.threadId, add: first.add, remove: first.remove) }
             catch GmailError.notFound { }
@@ -540,7 +566,11 @@ public actor SyncEngine {
     public func refreshFilters(now: Bool = false) async -> MailFilterSet {
         let set = filters.load()
         if !now, let at = set.readAt, Date().timeIntervalSince(at) < Self.filterAge { return set }
-        guard let all = try? await api.filters() else { return set }
+        let all: [Gmail.Filter]
+        do { all = try await api.filters() } catch {
+            AppLog.warn("filters", "not read: \(error)")
+            return set
+        }
         let labels = all.contains(where: { $0.action?.addLabelIds?.isEmpty == false }) ? (try? await api.labels()) ?? [] : []
         let read = all.compactMap { MailFilter($0, labels: labels) }
         let first = set.readAt == nil
@@ -586,6 +616,7 @@ public actor SyncEngine {
             if out { found.append(row.id) }
         }
         progress(rows.count, rows.count)
+        AppLog.info("filters", "clean-up: \(found.count) of \(rows.count) threads match \(chosen.count) filters")
         return found
     }
 
@@ -602,6 +633,7 @@ public actor SyncEngine {
             removed += 1
         }
         progress(ids.count, ids.count)
+        AppLog.info("filters", "clean-up: \(removed) threads taken off this Mac")
         return removed
     }
 }
