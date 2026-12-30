@@ -2245,8 +2245,12 @@ How it works:
   version, "Check for updates" (`u`) and automatic updates on / off; the menu bar menu has the check too.
 - An update installs at a quiet moment: no window open, no mail in the send hold, no agent working.
 - A copy started from the DMG or Downloads offers to move itself to Applications.
-- `scripts/release.sh` builds, signs, notarizes, packages, writes the feed and uploads. **Every release needs the
-  user's yes.** `scripts/install.sh` builds don't update themselves.
+- `scripts/release.sh` builds, signs, notarizes, packages, writes the feed, uploads, tags and makes the GitHub release
+  with the disk image. **Every release needs the user's yes.** `scripts/install.sh` builds don't update themselves.
+- Agents release with the skill `.claude/skills/deploy-moss-mail` (owner, 2026-12-29): they ask the owner for patch,
+  minor or major, which is also the yes for that version. The version is in `project.yml`; `release.sh bump` raises it.
+- After a release a copy of the version before updates itself from the web address (`scripts/try-update.swift`): a
+  release counts as done when that worked.
 - Sparkle's signing key is in the Keychain, never in git.
 - The app draws its own update state (`App/Updates.swift`) instead of Sparkle's windows: Settings → General in both
   looks (`u` next step, `a` automatic), the menus, and a small "Update" in the title bar once one is ready.

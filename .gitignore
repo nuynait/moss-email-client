@@ -19,6 +19,9 @@ credentials.json
 
 __pycache__/
 
+# One person's agent settings (the shared ones and .claude/skills are kept)
+.claude/settings.local.json
+
 # The maintainer's private notes, and the website's repo (links on one Mac)
 /owner
 /web

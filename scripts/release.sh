@@ -1,12 +1,15 @@
 #!/bin/bash
-# Makes and publishes a MOSS Mail release (DESIGN.md §43.8, steps in docs/releasing.md).
+# Makes and publishes a MOSS Mail release (DESIGN.md §43.8, steps in docs/releasing.md and the skill deploy-moss-mail).
 #
 #   scripts/release.sh check              what is set up and what is missing
+#   scripts/release.sh bump patch         the next version (patch, minor or major): project.yml and a heading for its notes
 #   scripts/release.sh build 1.0.1        build, sign, notarize, disk image, update feed → build/releases
 #   scripts/release.sh build 1.0.1 --dry-run   the same without Apple (nothing in it can be published)
-#   scripts/release.sh publish 1.0.1      upload, after you type the version; then checks the download
+#   scripts/release.sh publish 1.0.1      download address, tag and GitHub release; then a copy of the version before
+#                                         updates itself. Can be run again if it stopped halfway
 #
-# Every release needs the owner's yes: `publish` runs only at a terminal and asks.
+# Every release needs the owner's yes: `publish` asks for it at a terminal. An agent asks the owner itself, for exactly
+# this version, and passes --owner-said-yes only after that.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/release.conf
@@ -29,12 +32,12 @@ die() { echo "✗ $*" >&2; exit 1; }
 say() { echo "▸ $*"; }
 
 tools() {
-  [ -x "$TOOLS/bin/generate_appcast" ] && return
+  [ -x "$TOOLS/bin/generate_appcast" ] && [ -d "$TOOLS/Sparkle.framework" ] && return
   say "getting Sparkle's release tools $SPARKLE_V"
   local t; t="$(mktemp -d)"
   curl -fsSL --retry 3 -o "$t/s.tar.xz" "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_V/Sparkle-$SPARKLE_V.tar.xz"
   [ "$(shasum -a 256 "$t/s.tar.xz" | cut -d' ' -f1)" = "$SPARKLE_SHA" ] || die "Sparkle's download doesn't match its checksum"
-  mkdir -p "$t/x" "$TOOLS" && tar -xJf "$t/s.tar.xz" -C "$t/x" && cp -R "$t/x/bin" "$TOOLS/" && rm -rf "$t"
+  mkdir -p "$t/x" "$TOOLS" && tar -xJf "$t/s.tar.xz" -C "$t/x" && cp -R "$t/x/bin" "$t/x/Sparkle.framework" "$TOOLS/" && rm -rf "$t"
 }
 
 # The public half of the update key. RELEASE_KEY_FILE (tests only) is a key file instead of the Keychain.
@@ -57,7 +60,31 @@ check() {
     ok "bucket named in scripts/release.conf"
     aws_ s3 ls "s3://$BUCKET/$PREFIX/" >/dev/null 2>&1 && ok "bucket can be read with your AWS sign-in" || no "bucket can be read with your AWS sign-in" "aws login --profile ${AWS_PROFILES##* }"
   else no "bucket" "fill in BUCKET and PUBLIC_URL in scripts/release.conf"; fi
+  gh release list --limit 1 >/dev/null 2>&1 && ok "GitHub sign-in" || no "GitHub sign-in" "gh auth login"
   return $bad
+}
+
+# The version this code is, in project.yml: the last release, or the next one once `bump` ran.
+version() { sed -n 's/^ *MARKETING_VERSION: "\(.*\)"$/\1/p' project.yml; }
+
+bump() {
+  local now next a b c last
+  now="$(version)"; IFS=. read -r a b c <<<"$now"
+  case "$1" in
+    patch) next="$a.$b.$((c + 1))" ;;
+    minor) next="$a.$((b + 1)).0" ;;
+    major) next="$((a + 1)).0.0" ;;
+    *) die "patch, minor or major?" ;;
+  esac
+  git fetch -q --tags origin
+  git rev-parse -q --verify "refs/tags/v$now" >/dev/null || say "note: $now was never released"
+  sed -i '' "s/^\( *MARKETING_VERSION: \)\"$now\"\$/\1\"$next\"/" project.yml
+  [ "$(version)" = "$next" ] || die "project.yml still says $(version)"
+  xcodegen generate >/dev/null
+  NEXT="$next" perl -0pi -e 's/^(?=## )/## $ENV{NEXT}\n\n/m' Guide/whats-new.md
+  say "$now → $next. Say what changed under \"## $next\" in Guide/whats-new.md. Commits since the last release:"
+  last="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
+  git log --oneline "${last:+$last..}HEAD"
 }
 
 # The version's part of Guide/whats-new.md, without its heading.
@@ -117,6 +144,7 @@ build() {
   [ -n "$(notes "$v")" ] || die "Guide/whats-new.md has no text under \"## $v\""
   [ -n "$FEED_URL" ] || die "fill in PUBLIC_URL in scripts/release.conf"
   if [ -z "$DRY" ]; then
+    [ "$(version)" = "$v" ] || die "project.yml says $(version), not $v (scripts/release.sh bump patch|minor|major)"
     [ "$(git branch --show-current)" = master ] || die "releases are made from master"
     [ -z "$(git status --porcelain)" ] || die "there are changes that aren't committed"
     git fetch -q origin master; [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/master)" ] || die "master isn't the same as on GitHub"
@@ -127,6 +155,7 @@ build() {
   n="${RELEASE_BUILD:-$(git rev-list --count HEAD)}"   # grows with every commit; Sparkle compares it
   say "building $v ($n)"
   rm -rf "$dir"; mkdir -p "$dir" "$OUT/feed"
+  git rev-parse HEAD >"$dir/commit"   # what `publish` tags
   xcodegen generate >/dev/null
   [ -n "$DRY" ] || ( cd Core && swift test 2>&1 | grep -E 'Executed .* tests' | tail -1 | grep -q ' 0 failures' ) || die "the Core tests fail"
   # Put together anew, so nothing of an earlier build stays in it (what is compiled is kept).
@@ -165,33 +194,80 @@ build() {
   say "$v is in $OUT/feed ($(du -h "$dmg" | cut -f1 | tr -d ' '))"
 }
 
-publish() {
-  local v="$1" dir="$OUT/$1" dmg="MOSS-Mail-$1.dmg" to="s3://$BUCKET/$PREFIX" typed
-  [ -t 0 ] || die "publish asks before it uploads: run it yourself in a terminal"
-  [ -n "$BUCKET" ] && [ -n "$PUBLIC_URL" ] || die "fill in scripts/release.conf"
-  [ -f "$OUT/feed/$dmg" ] || die "build $v first"
-  ! /bin/ls "$OUT"/*/dry-run >/dev/null 2>&1 || die "build/releases has a dry run in it: delete build/releases and build again"
-  xcrun stapler validate -q "$OUT/feed/$dmg" || die "the disk image isn't notarized"
-  echo; notes "$v"; echo
-  read -r -p "Everyone with MOSS Mail gets $v. Type $v to release it: " typed
-  [ "$typed" = "$v" ] || die "not released"
-  # The feed goes last: a copy that sees the new version can already download it.
-  aws_ s3 sync "$OUT/feed" "$to" --exclude '*' --include '*.dmg' --include '*.delta' --cache-control 'public,max-age=31536000,immutable'
-  aws_ s3 cp "$to/$dmg" "$to/MOSS-Mail.dmg" --cache-control 'no-cache' --metadata-directive REPLACE --content-type application/x-apple-diskimage
-  aws_ s3 cp "$OUT/feed/appcast.xml" "$to/appcast.xml" --cache-control 'no-cache' --content-type application/xml
-  say "checking the download as everybody gets it"
-  local t; t="$(mktemp -d)"
-  curl -fsSL -o "$t/a.dmg" "$PUBLIC_URL/MOSS-Mail.dmg"; curl -fsSL -o "$t/a.xml" "$PUBLIC_URL/appcast.xml"
-  cmp -s "$t/a.dmg" "$OUT/feed/$dmg" && cmp -s "$t/a.xml" "$OUT/feed/appcast.xml" || die "what the web address serves isn't what was built"
-  rm -rf "$t"
-  git tag -a "v$v" -m "MOSS Mail $v" && git push -q origin "v$v"
-  say "released $v · $PUBLIC_URL/MOSS-Mail.dmg"
+# The newest version made before $1 whose app is still here.
+version_before() {
+  { /bin/ls -d "$OUT"/*/"MOSS Mail.app" 2>/dev/null | sed -e 's|/MOSS Mail.app$||' -e 's|.*/||'; echo "$1"; } \
+    | sort -uV | awk -v v="$1" '$0 == v {print last} {last = $0}'
 }
 
-DRY=""; for a in "$@"; do if [ "$a" = --dry-run ]; then DRY=1; fi; done
+# A copy of the version before updates itself from the web address, as on everybody's Mac.
+try_update() {
+  local v="$1" prev t got id=com.bite.moss.email checked
+  prev="$(version_before "$v")"
+  [ -n "$prev" ] || { say "no earlier version here to try the update with"; return; }
+  say "a copy of $prev updates itself"
+  t="$(mktemp -d)"
+  ditto "$OUT/$prev/MOSS Mail.app" "$t/MOSS Mail.app"
+  swiftc -swift-version 5 -suppress-warnings -F "$TOOLS" -framework Sparkle -Xlinker -rpath -Xlinker "$TOOLS" scripts/try-update.swift -o "$t/try-update"
+  checked="$(defaults read $id SULastCheckTime 2>/dev/null || true)"
+  "$t/try-update" "$t/MOSS Mail.app" | sed 's/^/    /' || die "$v is released, but a copy of $prev can't update to it"
+  # Sparkle notes the check in the settings that the app on this Mac has too.
+  [ -n "$checked" ] || defaults delete $id SULastCheckTime 2>/dev/null || true
+  for _ in $(seq 1 60); do
+    got="$(plutil -extract CFBundleShortVersionString raw "$t/MOSS Mail.app/Contents/Info.plist" 2>/dev/null || true)"
+    [ "$got" = "$v" ] && break; sleep 0.5
+  done
+  [ "$got" = "$v" ] && codesign --verify --deep --strict "$t/MOSS Mail.app" || die "$v is released, but a copy of $prev is still ${got:-broken} after the update"
+  rm -rf "$t"
+}
+
+publish() {
+  local v="$1" dir="$OUT/$1" dmg="MOSS-Mail-$1.dmg" to="s3://$BUCKET/$PREFIX" typed t
+  [ -n "$YES" ] || [ -t 0 ] || die "ask the owner first, for exactly $v. After their yes: scripts/release.sh publish $v --owner-said-yes"
+  [ -n "$BUCKET" ] && [ -n "$PUBLIC_URL" ] || die "fill in scripts/release.conf"
+  [ -f "$OUT/feed/$dmg" ] && [ -f "$dir/commit" ] || die "build $v first"
+  ! /bin/ls "$OUT"/*/dry-run >/dev/null 2>&1 || die "build/releases has a dry run in it: delete build/releases and build again"
+  xcrun stapler validate -q "$OUT/feed/$dmg" || die "the disk image isn't notarized"
+  aws_ s3 ls "s3://$BUCKET/$PREFIX/" >/dev/null || die "the AWS sign-in has run out: aws login --profile ${AWS_PROFILES##* }"
+  gh release list --limit 1 >/dev/null || die "GitHub isn't signed in: gh auth login"
+  tools
+  echo; notes "$v"; echo
+  if [ -z "$YES" ]; then
+    read -r -p "Everyone with MOSS Mail gets $v. Type $v to release it: " typed
+    [ "$typed" = "$v" ] || die "not released"
+  fi
+  say "uploading"
+  # The feed goes last: a copy that sees the new version can already download it.
+  aws_ s3 sync "$OUT/feed" "$to" --exclude '*' --include '*.dmg' --include '*.delta' --cache-control 'public,max-age=31536000,immutable' --no-progress
+  aws_ s3 cp "$to/$dmg" "$to/MOSS-Mail.dmg" --cache-control 'no-cache' --metadata-directive REPLACE --content-type application/x-apple-diskimage --no-progress
+  aws_ s3 cp "$OUT/feed/appcast.xml" "$to/appcast.xml" --cache-control 'no-cache' --content-type application/xml --no-progress
+  say "checking the download as everybody gets it"
+  t="$(mktemp -d)"
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o "$t/a.dmg" "$PUBLIC_URL/MOSS-Mail.dmg"
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o "$t/a.xml" "$PUBLIC_URL/appcast.xml"
+  cmp -s "$t/a.dmg" "$OUT/feed/$dmg" && cmp -s "$t/a.xml" "$OUT/feed/appcast.xml" || die "what the web address serves isn't what was built"
+  say "GitHub"
+  git rev-parse -q --verify "refs/tags/v$v" >/dev/null || git tag -a "v$v" "$(cat "$dir/commit")" -m "MOSS Mail $v"
+  git push -q origin "v$v"
+  if ! gh release view "v$v" >/dev/null 2>&1; then
+    { notes "$v"; printf '\n---\n\nFor Macs with Apple silicon and macOS 26. An installed MOSS Mail updates itself. New here? Start at %s/ · [What came in earlier versions](https://github.com/%s/blob/v%s/Guide/whats-new.md)\n' \
+        "$PUBLIC_URL" "$(gh repo view --json nameWithOwner -q .nameWithOwner)" "$v"; } >"$t/notes.md"
+    gh release create "v$v" "$OUT/feed/$dmg" --verify-tag --latest --title "MOSS Mail $v" --notes-file "$t/notes.md" >/dev/null
+  fi
+  [ "$(gh release view "v$v" --json isDraft,assets -q '"\(.isDraft) \(.assets[0].size)"')" = "false $(stat -f %z "$OUT/feed/$dmg")" ] \
+    || die "GitHub's release isn't complete: delete it there (not the tag) and run publish again"
+  rm -rf "$t"
+  try_update "$v"
+  say "released $v · $PUBLIC_URL/MOSS-Mail.dmg · $(gh release view "v$v" --json url -q .url)"
+  [ "$(gh repo view --json visibility -q .visibility)" = PUBLIC ] || say "note: the GitHub repo is private, so nobody else sees the release there"
+}
+
+DRY=""; YES=""
+for a in "$@"; do case "$a" in --dry-run) DRY=1 ;; --owner-said-yes) YES=1 ;; esac; done
 case "${1:-}" in
   check) check ;;
+  bump) bump "${2:-}" ;;
   build) build "${2:?a version}" ;;
   publish) publish "${2:?a version}" ;;
-  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

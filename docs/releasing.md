@@ -3,6 +3,9 @@
 For the maintainer. People install MOSS Mail from a disk image once; after that it updates itself (DESIGN.md §43.8).
 Every release needs the maintainer's yes: `publish` asks for it.
 
+An agent does a release with the skill [`deploy-moss-mail`](../.claude/skills/deploy-moss-mail/SKILL.md): say "make a
+patch release". This page has the same steps by hand, and what is set up once.
+
 ## Once, before the first release
 
 `scripts/release.sh check` lists what is still missing.
@@ -14,16 +17,18 @@ Every release needs the maintainer's yes: `publish` asks for it.
 3. **Update key.** `build/sparkle-2.11.1/bin/generate_keys --account moss-mail` puts it in the Keychain. Then the backup:
    `… generate_keys --account moss-mail -x ~/key.txt`, keep the text in a password manager, delete the file.
    **Without this key no installed copy can be updated again.** It never goes into git.
+4. **GitHub.** `gh auth login`, for the tag and the release page.
 
 ## A release
 
-1. Describe the changes in `Guide/whats-new.md` under a new `## 1.0.1` at the top. The app shows them in Help → What's
-   New and next to a waiting update.
+1. `scripts/release.sh bump patch` (or `minor`, `major`) raises the version in `project.yml`. Describe the changes in
+   `Guide/whats-new.md` under the new heading. The app shows them in Help → What's New and next to a waiting update.
 2. Commit and push. Releases are made from a clean `master`.
 3. `scripts/release.sh build 1.0.1` runs the tests, builds, signs, lets Apple check the app and the disk image, and
    writes the feed to `build/releases/feed`. Open the disk image and try the app.
-4. `scripts/release.sh publish 1.0.1` shows the changes, asks you to type the version, uploads, checks the download and
-   tags `v1.0.1`.
+4. `scripts/release.sh publish 1.0.1` shows the changes, asks you to type the version, uploads, checks the download,
+   tags `v1.0.1` and makes the GitHub release with the disk image. At the end a copy of the version before updates
+   itself. If it stops halfway, fix the reason and run it again: what is done stays done.
 
 Running copies look for updates every 6 hours. New people start at `https://jerryshan.com/moss-mail/`; its
 button always loads the latest version (`MOSS-Mail.dmg` next to it).
@@ -51,7 +56,15 @@ and the `.dSYM` folders make crash reports of a version readable. On a new Mac, 
 ## If a release is bad
 
 Publish a fixed version with a higher number; copies never go back to a lower one. To stop a bad update from
-spreading at once, upload the feed of the version before it: `build/releases/<version before>/appcast.xml`.
+spreading at once, put back the feed and the download of the version before it, and mark the GitHub release as a
+pre-release (`gh release edit v<bad> --prerelease`):
+
+```sh
+source scripts/release.conf; to="s3://$BUCKET/$PREFIX"; before=1.0.1
+aws s3 cp "build/releases/$before/appcast.xml" "$to/appcast.xml" --cache-control no-cache --content-type application/xml --profile <profile>
+aws s3 cp "$to/MOSS-Mail-$before.dmg" "$to/MOSS-Mail.dmg" --cache-control no-cache --metadata-directive REPLACE \
+  --content-type application/x-apple-diskimage --profile <profile>
+```
 
 ## Trying it without Apple or the bucket
 

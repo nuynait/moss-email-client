@@ -28,7 +28,7 @@ that follows it.
 | Debug build without a signing certificate | the same with `CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=` before `build` |
 | Run a debug build without stealing focus | `open -g "build/debug/Build/Products/Debug/MOSS Mail.app" --args -startScreen settings` (`settings` or `1`…`8`) |
 | Install | `scripts/install.sh` → `/Applications/MOSS Mail.app` (Developer ID), `~/Local/bin/mossmail` → `Contents/Helpers/mossmail`. Needs your own signing identity in `project.yml` |
-| Release | `scripts/release.sh` (`docs/releasing.md`) · the maintainer's step; `--dry-run` to test it |
+| Release | the skill `.claude/skills/deploy-moss-mail/SKILL.md`: asks the owner for patch, minor or major, then `scripts/release.sh` signs, uploads and makes the GitHub release. Only with the owner's yes for that version |
 | Unplug test (the data folder's disk goes away) | `hdiutil create -size 20m -fs APFS -volname MMTest t.dmg`, `mkdir mnt && chmod 555 mnt`, `hdiutil attach -nobrowse -mountpoint mnt t.dmg`, `mossmail init -dataFolderPath <mnt>`, run the app with `--args -dataFolderPath <mnt>`, then `hdiutil detach` / `attach` |
 | Open a screen for a screenshot | `-startThread <id or first> [-startMessage n] [-startHTML YES]`, `-startSearch <query>`, `-startOverlay help` |
 | Screenshot the window | `screencapture -x -o -l<window id>`; find the id with `CGWindowListCopyWindowInfo` (owner "MOSS Mail") |
