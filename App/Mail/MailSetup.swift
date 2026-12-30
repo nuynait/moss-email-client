@@ -830,7 +830,7 @@ struct MailFirstDownloadOverlay: View {
                 bar("Inbox and tracked topics", priorityFraction, priorityDetail)
                 bar("The last 90 days", backfillFraction, backfillDetail)
                 if let n = Optional(mail.filters.set.active.count), n > 0 {
-                    Text("Mail from \(n) Gmail filter\(n == 1 ? "" : "s") stays in Gmail").font(MS.small).foregroundStyle(MS.muted).padding(.bottom, 12)
+                    Text("Skipped: mail of \(n) Gmail filter\(n == 1 ? " that skips" : "s that skip") the inbox").font(MS.small).foregroundStyle(MS.muted).padding(.bottom, 12)
                 }
                 HStack(spacing: 10) {
                     Image(systemName: "gauge.with.dots.needle.33percent").foregroundStyle(MS.accent)

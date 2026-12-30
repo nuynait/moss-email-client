@@ -175,7 +175,7 @@ func accounts() -> [AccountRecord] {
 }
 
 /// `mossmail filters`: which mail is not on this Mac because the person's own Gmail filters keep it out of the inbox.
-/// Read only: the ticks are the person's, in Settings → Mail filters.
+/// Read only: "Skip download" is the person's switch, in Settings → Mail filters.
 func runFilters(_ words: [String]) {
     requireFolder()
     let (pos, opts, flags) = parseOptions(words)
@@ -190,7 +190,7 @@ func runFilters(_ words: [String]) {
         return
     }
     if set.filters.isEmpty { print("no Gmail filter skips the inbox: all mail downloads"); return }
-    if !set.on { print("filters are not followed: all mail downloads") }
+    if !set.on { print("skip download is off for all filters: all mail downloads") }
     for f in set.filters {
         let label = f.labelNames.isEmpty ? "" : " · label \(f.labelNames.joined(separator: ", "))"
         print("\(set.on && set.isTicked(f) ? "not downloaded" : "downloaded    ")  \(f.title)\(label)")

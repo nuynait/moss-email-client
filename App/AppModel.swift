@@ -2297,7 +2297,7 @@ final class AppModel: ObservableObject {
         case "[": s.step(1)
         case "]": s.step(-1)
         case "x": s.toggleMark()
-        case "f": if !s.toggleFiltered() { mail.notice = "no ticked Gmail filter keeps mail off this Mac" }
+        case "f": if !s.toggleFiltered() { mail.notice = "no Gmail filter has skip download on" }
         case "D": s.download(s.marked.isEmpty ? [s.selectedId].compactMap { $0 } : Array(s.marked))
         case "g": goPending = true
         case "G": selectEdge(last: true)

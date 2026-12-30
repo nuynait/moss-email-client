@@ -255,7 +255,7 @@ struct MSAccountsPane: View {
                 MSAgentAccessGroup(access: model.agentAccess)
                 clientGroup(a)
                 SGroup("On this Mac") {
-                    SRow("Stored threads", sub: "Mail from the last 90 days, minus what your mail filters leave in Gmail") {
+                    SRow("Stored threads", sub: "Mail from the last 90 days, without the mail of filters with Skip download on") {
                         Text((mail.counts[.all] ?? 0).formatted()).font(MS.body).foregroundStyle(MS.ink2).monospacedDigit()
                     }
                     SRow("Gmail budget", sub: "Gmail's limit on calls; the app waits when it runs low") {

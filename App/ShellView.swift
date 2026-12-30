@@ -335,7 +335,7 @@ struct BottomBar: View {
             KeyHint("⌘[", "⌘]", label: "tab")
             switch model.settingsTab {
             case .mailFilters:
-                KeyHint("j", "k", label: "filter"); KeyHint("space", label: "tick"); KeyHint("a", label: "all on/off")
+                KeyHint("j", "k", label: "filter"); KeyHint("space", label: "skip download"); KeyHint("a", label: "all on/off")
                 KeyHint("c", label: "clean up"); KeyHint("⇧C", label: "clean up all"); KeyHint("o", label: "Gmail's filters")
             case .account:
                 if mail.account != nil { KeyHint("x", label: "sign out") } else { KeyHint("↩", label: "sign in") }
@@ -365,7 +365,7 @@ struct BottomBar: View {
             case .storageFailed: KeyHint("↩", label: "try again"); KeyHint("⌘Q", label: "quit")
             case .signingIn: KeyHint("r", label: "reopen browser"); KeyHint("y", label: "copy link"); KeyHint("esc", label: "cancel")
             case .filtersStep where model.toolsStep: KeyHint("↩", label: model.tools.done ? "continue" : "install"); KeyHint("s", label: "skip"); KeyHint("h", label: "guide")
-            case .filtersStep: KeyHint("↩", label: "start the first download"); KeyHint("j", "k", label: "filter"); KeyHint("space", label: "tick"); KeyHint("o", label: "Gmail's filters")
+            case .filtersStep: KeyHint("↩", label: "start the first download"); KeyHint("j", "k", label: "filter"); KeyHint("space", label: "skip download"); KeyHint("o", label: "Gmail's filters")
             case .unknown: EmptyView()
             case .ready: readyHints
             }

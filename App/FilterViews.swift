@@ -101,7 +101,7 @@ private struct LiveRows: ViewModifier {
 }
 
 extension AppModel {
-    /// `f` works here: All Mail or a Gmail search, with a ticked filter that keeps mail off this Mac.
+    /// `f` works here: All Mail or a Gmail search, with a filter that has skip download on.
     var canShowFiltered: Bool {
         guard mail.accountState == .ready, mail.filters.set.gmailQuery != nil, case .tab(let n) = screen else { return false }
         return n == 8 ? mail.gmailSearch.current != nil : n == 6 && !mail.searchActive && link == nil && groupView == nil
@@ -191,7 +191,7 @@ struct FiltersPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Your Gmail filters that skip the inbox. Mail from a ticked filter stays in Gmail and is not downloaded. The filters themselves keep working as in any mail app: a tick only decides what MOSS Mail downloads.")
+            Text("Your Gmail filters that skip the inbox. With skip download on, a filter's mail isn't downloaded to this Mac. Nothing changes in Gmail: the mail is still there, and your filters keep working.")
                 .font(Theme.mono(13)).foregroundStyle(Theme.dim).lineSpacing(3)
             if mail.account == nil {
                 Text("sign in first · filters belong to an account").font(Theme.mono(13)).foregroundStyle(Theme.dimmer)
@@ -199,7 +199,7 @@ struct FiltersPane: View {
                 HStack(spacing: 10) {
                     KeyCap("a")
                     Text(filters.set.on ? "[x]" : "[ ]").foregroundStyle(filters.set.on ? Theme.amber : Theme.faint)
-                    Text("leave the mail of ticked filters in Gmail").foregroundStyle(Theme.bright)
+                    Text("skip download for the filters below").foregroundStyle(Theme.bright)
                     if !filters.set.on { Text("· off: all new mail downloads").foregroundStyle(Theme.dimmer) }
                 }
                 .font(Theme.mono(13.5))
@@ -207,7 +207,8 @@ struct FiltersPane: View {
                 CleanUpLine(filters: filters)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Always downloaded: tracked threads, mail in the inbox, and threads where any message matches no filter.")
-                    Text("Unticked: new mail downloads from then on, older mail stays in Gmail · f in 6:all and 8:search shows it.")
+                    Text("Switched off: new mail downloads from then on, older mail isn't fetched.")
+                    Text("f in 6:all and 8:search shows mail that wasn't downloaded.")
                     HStack(spacing: 8) { Text(filters.readLine); KeyHint("r", label: "read again"); KeyHint("o", label: "open Gmail's filters") }.padding(.top, 4)
                 }
                 .font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
@@ -225,10 +226,10 @@ struct FiltersTable: View {
         let set = filters.set
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                Text("").frame(width: 62)
-                Text("GMAIL FILTER").frame(maxWidth: .infinity, alignment: .leading)
+                Text("").frame(width: 24)
+                Text("GMAIL FILTER THAT SKIPS THE INBOX").frame(maxWidth: .infinity, alignment: .leading)
                 Text("LABEL").frame(width: 170, alignment: .leading)
-                Text("NEW MAIL").frame(width: 130, alignment: .leading)
+                Text("SKIP DOWNLOAD").frame(width: 170, alignment: .leading)
             }
             .font(Theme.mono(11.5)).foregroundStyle(Theme.faint).padding(.vertical, 7)
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
@@ -237,14 +238,17 @@ struct FiltersTable: View {
                     .font(Theme.mono(13)).foregroundStyle(Theme.dimmer).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
             }
             ForEach(Array(set.filters.enumerated()), id: \.element.id) { i, f in
-                let ticked = set.isTicked(f), follows = set.on && ticked, here = showsCursor && filters.row == i
+                let ticked = set.isTicked(f), skips = set.on && ticked, here = showsCursor && filters.row == i
                 HStack(spacing: 0) {
                     Text(here ? "›" : " ").foregroundStyle(Theme.amber).frame(width: 24, alignment: .leading)
-                    Text(ticked ? "[x]" : "[ ]").foregroundStyle(follows ? Theme.amber : Theme.faint).frame(width: 38, alignment: .leading)
-                    Text(f.title).foregroundStyle(follows ? Theme.bright : Theme.dim).lineLimit(1).truncationMode(.middle)
+                    Text(f.title).foregroundStyle(Theme.bright).lineLimit(1).truncationMode(.middle)
                         .padding(.trailing, 12).frame(maxWidth: .infinity, alignment: .leading)
                     Text(f.labelNames.joined(separator: ", ")).foregroundStyle(Theme.dim).lineLimit(1).frame(width: 170, alignment: .leading)
-                    Text(follows ? "stays in Gmail" : "downloads").foregroundStyle(follows ? Theme.dimmer : Theme.green).frame(width: 130, alignment: .leading)
+                    HStack(spacing: 10) {
+                        Text(ticked ? "[x]" : "[ ]").foregroundStyle(skips ? Theme.amber : Theme.faint)
+                        Text(skips ? "not downloaded" : "downloads").foregroundStyle(skips ? Theme.dim : Theme.green)
+                    }
+                    .frame(width: 170, alignment: .leading)
                 }
                 .font(Theme.mono(13.5)).padding(.vertical, 8)
                 .background(here ? Theme.panelRaised.opacity(0.55) : .clear)
@@ -275,7 +279,7 @@ private struct CleanUpLine: View {
                 default: EmptyView()
                 }
             } else {
-                KeyHint("c", label: "clean up this one"); KeyHint("⇧C", label: "clean up all ticked")
+                KeyHint("c", label: "clean up this one"); KeyHint("⇧C", label: "clean up all")
                 Text("· removes the mail they already brought to this Mac · it stays in Gmail").foregroundStyle(Theme.dimmer)
             }
             Spacer(minLength: 0)
@@ -302,9 +306,9 @@ struct FiltersStepView: View {
     var body: some View {
         CenteredPanel(width: 860) {
             Text("MAIL FILTERS").font(Theme.mono(15, .semibold)).foregroundStyle(Theme.amber).kerning(1)
-            Text("Signed in as \(mail.account?.email ?? "?"). Mail from a ticked filter is not downloaded.")
+            Text("Signed in as \(mail.account?.email ?? "?"). Skip the download of mail that skips your inbox?")
                 .font(Theme.mono(16, .medium)).foregroundStyle(Theme.bright)
-            Text("These are your own Gmail filters that skip the inbox. They keep working as in any mail app: a tick here only decides what MOSS Mail downloads. That mail stays in Gmail, and f in 6:all shows it.")
+            Text("These are your Gmail filters that skip the inbox. With skip download on, a filter's mail isn't downloaded to this Mac. Nothing changes in Gmail: the mail is still there, your filters keep working, and f in 6:all shows it here.")
                 .font(Theme.mono(13)).foregroundStyle(Theme.dim).lineSpacing(4)
             FiltersTable(filters: filters, showsCursor: true)
             HStack(spacing: 10) {
@@ -318,7 +322,7 @@ struct FiltersStepView: View {
             HStack(spacing: 10) {
                 Text("↩  Start the first download").font(Theme.mono(14, .semibold)).foregroundStyle(Theme.background)
                     .padding(.horizontal, 16).padding(.vertical, 8).background(Theme.amber)
-                KeyHint("space", label: "tick"); KeyHint("a", label: "all"); KeyHint("o", label: "Gmail's filters"); KeyHint("r", label: "read again")
+                KeyHint("space", label: "skip download"); KeyHint("a", label: "all"); KeyHint("o", label: "Gmail's filters"); KeyHint("r", label: "read again")
                 KeyHint("h", label: "guide")
             }
             Text("You can change both any time in Settings.").font(Theme.mono(12.5)).foregroundStyle(Theme.faint)

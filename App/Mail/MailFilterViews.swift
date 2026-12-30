@@ -16,7 +16,7 @@ struct MSFiltersPane: View {
             HStack(alignment: .top, spacing: 14) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Mail filters").font(MS.font(16, .bold)).foregroundStyle(MS.ink)
-                    Text("These are your own Gmail filters that skip the inbox. They keep working as in any mail app: a tick here only decides what MOSS Mail downloads to this Mac.")
+                    Text("These are your Gmail filters that skip the inbox. With “Skip download” on, a filter's mail isn't downloaded to this Mac. It is still in Gmail, and your filters keep working.")
                         .font(MS.body).foregroundStyle(MS.muted).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
@@ -30,9 +30,9 @@ struct MSFiltersPane: View {
                 }
             } else {
                 SGroup {
-                    SRow("Leave the mail of ticked filters in Gmail",
-                         sub: filters.set.on ? "It isn't downloaded to this Mac" : "Off: all new mail downloads. Your ticks are kept") {
-                        MSSwitch(filters.set.on, label: "Leave the mail of ticked filters in Gmail (a)") { filters.follow($0) }
+                    SRow("Skip download for the filters below",
+                         sub: filters.set.on ? "Each filter has its own switch" : "Off: all new mail downloads. The switches below keep their setting") {
+                        MSSwitch(filters.set.on, label: "Skip download for the filters below (a)") { filters.follow($0) }
                     }
                 }
                 MailFilterList(filters: filters, cleansUp: true)
@@ -43,7 +43,7 @@ struct MSFiltersPane: View {
                     if !filters.reading { MButton("Read Again", kind: .ghost, help: "Read the filters from Gmail again (r)") { filters.refresh() } }
                     Spacer()
                     if filters.set.filters.count > 1 {
-                        MButton("Clean Up All Ticked…", icon: "wind", help: "Remove the mail of every ticked filter from this Mac; it stays in Gmail (⇧C)", key: "⇧C") {
+                        MButton("Clean Up All…", icon: "wind", help: "Remove what the filters with Skip download on already brought to this Mac; it stays in Gmail (⇧C)", key: "⇧C") {
                             filters.cleanUp(nil)
                         }
                         .disabled(filters.set.active.isEmpty || filters.isBusy)
@@ -51,8 +51,8 @@ struct MSFiltersPane: View {
                 }
                 VStack(alignment: .leading, spacing: 5) {
                     note("Always downloaded: tracked topics, mail in your inbox, and threads where any message matches no filter.")
-                    note("Untick a filter and its new mail downloads from then on. Older mail stays in Gmail.")
-                    note("The filter button in All Mail and in Search (f) shows what stayed in Gmail.")
+                    note("Turn a switch off, and the filter's new mail downloads from then on. Its older mail isn't fetched.")
+                    note("To see mail that wasn't downloaded, press the filter button in All Mail or in Search (f).")
                 }
                 .padding(.horizontal, 4)
             }
@@ -69,7 +69,7 @@ struct MSFiltersPane: View {
     }
 }
 
-/// The filters with their ticks: Settings and the setup step.
+/// The filters that skip the inbox, each with its "Skip download" switch: Settings and the setup step.
 struct MailFilterList: View {
     @ObservedObject var filters: MailFilterCenter
     var cleansUp = false
@@ -80,7 +80,7 @@ struct MailFilterList: View {
                 Image(systemName: filters.reading ? "arrow.triangle.2.circlepath" : "tray.full").font(MS.font(15, .medium)).foregroundStyle(MS.muted)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(filters.reading ? "Reading your Gmail filters…" : "No Gmail filter skips the inbox").font(MS.font(13, .semibold))
-                    Text(filters.reading ? "This takes a moment." : "Everything from the last 90 days downloads. Robots send you a lot? Make a filter in Gmail that skips the inbox, and it shows up here.")
+                    Text(filters.reading ? "This takes a moment." : "So all mail from the last 90 days downloads. To skip some of it, make a Gmail filter with “Skip the Inbox”: it then shows up here.")
                         .font(MS.small).foregroundStyle(MS.muted).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -88,9 +88,18 @@ struct MailFilterList: View {
             .padding(14)
             .msCard(padding: 0)
         } else {
-            SGroup(cleansUp ? "Filters that skip the inbox" : nil) {
-                ForEach(Array(filters.set.filters.enumerated()), id: \.element.id) { i, f in
-                    MailFilterRow(filters: filters, filter: f, index: i, cleansUp: cleansUp)
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Text("Gmail filters that skip the inbox")
+                    Spacer()
+                    Text("Skip download")
+                }
+                .font(MS.font(13, .semibold)).foregroundStyle(MS.ink2)
+                .padding(.leading, 4).padding(.trailing, 14)
+                SGroup {
+                    ForEach(Array(filters.set.filters.enumerated()), id: \.element.id) { i, f in
+                        MailFilterRow(filters: filters, filter: f, index: i, cleansUp: cleansUp)
+                    }
                 }
             }
         }
@@ -105,22 +114,21 @@ private struct MailFilterRow: View {
     @State private var hovering = false
 
     var body: some View {
-        let on = filters.set.on, ticked = filters.set.isTicked(filter), follows = on && ticked
+        let on = filters.set.on, ticked = filters.set.isTicked(filter), skips = on && ticked
         let here = filters.keysUsed && filters.row == index
         HStack(spacing: 13) {
-            MSCheckbox(on: ticked) { flip() }.disabled(!on).opacity(on ? 1 : 0.45)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
                     Text(filter.title.prefix(1).uppercased() + filter.title.dropFirst())
-                        .font(MS.font(13, .semibold)).foregroundStyle(follows ? MS.ink : MS.ink3).lineLimit(1).truncationMode(.middle)
+                        .font(MS.font(13, .semibold)).foregroundStyle(MS.ink).lineLimit(1).truncationMode(.middle)
                         .help(filter.title)
                     ForEach(filter.labelNames.prefix(2), id: \.self) { Chip(text: $0, fg: MS.muted, icon: "tag") }
                 }
-                Text(cleansUp ? (follows ? "New mail stays in Gmail" : "New mail downloads to this Mac") : (follows ? "Stays in Gmail" : "Downloads to this Mac")).font(MS.small)
-                    .foregroundStyle(follows ? MS.muted : MS.ok).contentTransition(.opacity)
+                Text(cleansUp ? (skips ? "New mail isn't downloaded" : "New mail downloads to this Mac") : (skips ? "Not downloaded to this Mac" : "Downloads to this Mac")).font(MS.small)
+                    .foregroundStyle(skips ? MS.muted : MS.ok).contentTransition(.opacity)
             }
             Spacer(minLength: 8)
-            if cleansUp, follows {
+            if cleansUp, skips {
                 MButton("Clean Up…", kind: .ghost, help: "Remove the mail this filter matches from this Mac; it stays in Gmail (c)") {
                     filters.row = index
                     filters.cleanUp(filter)
@@ -128,6 +136,7 @@ private struct MailFilterRow: View {
                 .disabled(filters.isBusy)
                 .opacity(hovering || here ? 1 : 0.55)
             }
+            MSSwitch(ticked, label: "Skip download: mail \(filter.title) (␣)", disabled: !on) { _ in flip() }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(here ? MS.selBg : (hovering ? MS.hover : .clear))
@@ -210,12 +219,12 @@ struct MailFiltersStep: View {
 
     var body: some View {
         MailStepBody {
-            MailHero(icon: "line.3.horizontal.decrease.circle", title: "Leave robot mail in Gmail",
-                     text: "Some Gmail filters skip the inbox: alerts, build reports, newsletters. Mail from a ticked filter stays in Gmail and off this Mac, so the first download is faster and smaller.")
+            MailHero(icon: "line.3.horizontal.decrease.circle", title: "Don't download mail that skips your inbox",
+                     text: "These are your Gmail filters that skip the inbox. With “Skip download” on, a filter's mail isn't downloaded to this Mac. Turn it off for mail you want here.")
             MailFilterList(filters: filters).padding(.bottom, 14)
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "info.circle").foregroundStyle(MS.accent)
-                Text("Your Gmail filters keep working, as in any mail app. A tick here only decides what MOSS Mail downloads. You can still see that mail with the filter button in All Mail.")
+                Text("The mail is still in Gmail, and your filters keep working. To see it here, press the filter button in All Mail.")
                     .foregroundStyle(MS.ink3).fixedSize(horizontal: false, vertical: true)
             }
             .font(MS.small)
@@ -378,7 +387,7 @@ struct MailRemotePane: View {
     private var why: String {
         let set = mail.filters.set
         let m = set.active.first { f in f.labelIds.contains(where: row.labelIds.contains) || (f.from.map { $0.lowercased().contains(row.lastFromEmail.lowercased()) } ?? false) }
-        let filter = m.map { "Your Gmail filter “\($0.title)” keeps it" } ?? "One of your Gmail filters keeps it"
-        return "\(filter) out of the inbox and off this Mac. Downloaded, it stays here, and so do later replies."
+        let filter = m.map { "your Gmail filter “\($0.title)”, which has" } ?? "one of your Gmail filters with"
+        return "It matches \(filter) Skip download on. Once downloaded, it stays here, and so do later replies."
     }
 }

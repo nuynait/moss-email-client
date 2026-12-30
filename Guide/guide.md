@@ -78,11 +78,11 @@ There is one line for each agent on your Mac. You don't need a separate Gmail MC
 
 ### Mail filters
 
-Some Gmail filters skip the inbox: alerts, build reports, newsletters. Mail from a ticked filter stays in Gmail and is not downloaded, so your Mac isn't filled with it.
+This page lists your Gmail filters that skip the inbox. With **Skip download** on, MOSS Mail doesn't download the filter's mail to this Mac. It is on for all of them at first; turn it off for mail you want here.
 
-![Tick the filters whose mail stays in Gmail](images/setup-filters.png)
+![Each filter that skips the inbox has a Skip download switch](images/setup-filters.png)
 
-Your Gmail filters keep working, as in any mail app. A tick only decides what MOSS Mail downloads.
+Nothing changes in Gmail: the mail is still there, and your filters keep working.
 
 ### First download
 
@@ -157,15 +157,15 @@ Settings → Mail filters lists your Gmail filters that skip the inbox.
 
 ![Mail filters in Settings](images/filters.png)
 
-- **Ticked**: the filter's mail stays in Gmail and is not downloaded.
-- **Not ticked**: its new mail downloads from then on.
+- **Skip download on**: the filter's mail is not downloaded to this Mac. A new filter starts this way.
+- **Skip download off**: its new mail downloads from then on.
 - **Always downloaded**: tracked topics, mail in your inbox, and topics where any message matches no filter.
 
-To see the mail that stayed in Gmail, press `f` in **All mail** or in a search. It shows up between your other mail, marked *Only in Gmail*. `↩` downloads a topic; it then stays on your Mac, and so do later replies.
+To see the mail that wasn't downloaded, press `f` in **All mail** or in a search. It shows up between your other mail, marked *Only in Gmail*. `↩` downloads a topic; it then stays on your Mac, and so do later replies.
 
 **Clean up** removes mail that a filter already brought to this Mac. It stays in Gmail.
 
-`E` on an email opens Gmail's new-filter page with the sender filled in. Choose **Skip the Inbox** there, and MOSS Mail follows it.
+`E` on an email opens Gmail's new-filter page with the sender filled in. Choose **Skip the Inbox** there, and MOSS Mail skips the download too.
 
 ## Updates
 

@@ -94,8 +94,8 @@ The icon shows when somebody answered or you owe a reply. Click it to see who.
 ## And everything a mail app should do
 
 Reply, reply all and forward · attachments and inline images · archive with undo · drafts that keep their earlier
-versions · signatures · notifications · related threads joined into one topic · Gmail filters that keep robot mail off
-your Mac · Vim for the text · light, dark and Terminal looks · updates that install themselves
+versions · signatures · notifications · related threads joined into one topic · no download for mail that your Gmail
+filters keep out of the inbox · Vim for the text · light, dark and Terminal looks · updates that install themselves
 
 <p align="center">
   <img src="docs/images/terminal.webp" width="860" alt="Tracked emails in the Terminal look">

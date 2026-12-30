@@ -2168,21 +2168,25 @@ section wins over that section.
 Replaces the app's own fetch rules (§23.12): the rules list, `mossmail rules` and the rules' setup step go away.
 
 - The app reads the account's Gmail filters (`gmail.modify` allows it) and lists those that **skip the inbox**, each
-  with a tick, plus one switch for all. They start ticked, later ones too. The filters are read again regularly.
-- Mail matching a ticked filter is **filtered out**: not downloaded. It is still downloaded when its thread is
+  with a **Skip download** switch, plus one switch for all. They start on, later ones too. The filters are read again
+  regularly.
+- **Wording** (owner, 2026-12-29): the page is about one thing: these filters skip the inbox, and mail that
+  skips the inbox needn't be downloaded.
+  The name is "Skip download" everywhere (setup, Settings, hints, key sheet, guide); not "tick", not "leave robot mail
+  in Gmail". In code the state is still called ticked.
+- Mail matching a filter with skip download on is **filtered out**: not downloaded. It is still downloaded when its thread is
   tracked, when any message in the thread doesn't match, or when it is in the inbox.
-- Unticking a filter downloads its new mail from then on. Its older mail is not fetched.
+- Turning it off downloads the filter's new mail from then on. Its older mail is not fetched.
 - **Showing it**: a toggle in All Mail and in search results (`f`), off by default. When it is on, the rows already
   on this Mac show at once and Gmail is asked for the visible page only, live; a thin glowing line runs along the
   top of the list meanwhile. New rows slide in and never move the cursor or the scroll position.
 - Opening one shows "not downloaded"; `↩` downloads it. A thread downloaded this way stays, and its later replies
   download too.
-- **Clean up** (Settings, per filter and for all ticked ones): removes the matching mail already on this Mac, with a
+- **Clean up** (Settings, per filter and for all with skip download on): removes the matching mail already on this Mac, with a
   progress bar, only when asked. Tracked threads are never removed.
-- Keys in Settings → Mail filters: `␣` tick, `a` all, `c` clean up this one, `⇧C` clean up all ticked, `o` Gmail's
-  filters page. `E` on a mail opens Gmail's new-filter page with the sender filled in.
-- The setup step says that Gmail's filters keep working as in any mail client, and that a tick here only decides
-  what MOSS Mail downloads.
+- Keys in Settings → Mail filters: `␣` skip download on / off, `a` all, `c` clean up this one, `⇧C` clean up all, `o`
+  Gmail's filters page. `E` on a mail opens Gmail's new-filter page with the sender filled in.
+- The setup step also says that nothing changes in Gmail: the mail is still there and the filters keep working.
 
 How it works:
 

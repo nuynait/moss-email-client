@@ -60,7 +60,7 @@ final class MailFilterCenter: ObservableObject {
         set = new
         row = min(row, max(0, new.filters.count - 1))
         if !first, let f = added.first {
-            mail?.notice = added.count == 1 ? "new Gmail filter followed: \(f.title)" : "\(added.count) new Gmail filters followed"
+            mail?.notice = added.count == 1 ? "new Gmail filter that skips the inbox, skip download is on: \(f.title)" : "\(added.count) new Gmail filters that skip the inbox, skip download is on"
         }
     }
 
@@ -89,14 +89,14 @@ final class MailFilterCenter: ObservableObject {
         guard set.on, let f = set.filters.first(where: { $0.id == id }) else { return }
         // In the setup step the row itself says it.
         if mail?.accountState == .filtersStep { return }
-        mail?.notice = on ? "new mail \(f.title) stays in Gmail" : "new mail \(f.title) downloads from now on"
+        mail?.notice = on ? "skip download on: new mail \(f.title) isn't downloaded" : "skip download off: new mail \(f.title) downloads from now on"
     }
 
-    /// The switch for all: every filter keeps its own tick.
+    /// The switch for all: every filter keeps its own setting.
     func follow(_ on: Bool) {
         change { $0.on = on }
         if mail?.accountState == .filtersStep { return }
-        mail?.notice = on ? "mail of the ticked filters stays in Gmail" : "all new mail downloads from now on"
+        mail?.notice = on ? "skip download is on for your filters" : "skip download off: all new mail downloads from now on"
     }
 
     private func change(_ edit: (inout MailFilterSet) -> Void) {
@@ -114,7 +114,7 @@ final class MailFilterCenter: ObservableObject {
     func openNewFilter(from sender: String) {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
         openGmail("create-filter/from=" + (sender.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""))
-        mail?.notice = "Gmail opened · choose “Skip the Inbox” there, and MOSS Mail follows it"
+        mail?.notice = "Gmail opened · choose “Skip the Inbox” there, and MOSS Mail skips the download too"
     }
 
     private func openGmail(_ page: String) {
@@ -197,7 +197,7 @@ final class MailFilterCenter: ObservableObject {
     static func threads(_ n: Int) -> String { n == 1 ? "1 thread" : "\(n.formatted()) threads" }
 
     static func words(_ job: CleanUp) -> String {
-        let what = job.filter.map { "mail \($0.title)" } ?? "the mail of all ticked filters"
+        let what = job.filter.map { "mail \($0.title)" } ?? "the mail of all filters with skip download on"
         switch job.phase {
         case .looking: return "Looking for \(what) on this Mac…"
         case .ask(let n): return "Remove \(threads(n)) from this Mac?"
@@ -210,7 +210,7 @@ final class MailFilterCenter: ObservableObject {
 
     // MARK: keys (Settings → Mail filters, both looks)
 
-    /// `j` `k` move, `␣` ticks, `a` the switch for all, `c` / `⇧C` clean up, `o` opens Gmail, `r` reads again.
+    /// `j` `k` move, `␣` skip download on / off, `a` the switch for all, `c` / `⇧C` clean up, `o` opens Gmail, `r` reads again.
     func handleKey(_ chars: String, isReturn: Bool = false) -> Bool {
         if case .ask = job?.phase {
             if chars == "y" || isReturn { confirm() } else { cancel(); mail?.notice = "nothing was removed" }
@@ -223,7 +223,7 @@ final class MailFilterCenter: ObservableObject {
         case "k": row = max(0, row - 1)
         case " ": if set.on, let f = selected { tick(f.id, !set.isTicked(f)) }
         case "a": if !set.filters.isEmpty { follow(!set.on) }
-        case "c": if set.on, let f = selected, set.isTicked(f) { cleanUp(f) } else if selected != nil { mail?.notice = "tick the filter first" }
+        case "c": if set.on, let f = selected, set.isTicked(f) { cleanUp(f) } else if selected != nil { mail?.notice = "turn on skip download for this filter first" }
         case "C": cleanUp(nil)
         case "o": openGmailFilters()
         case "r": refresh()
@@ -279,7 +279,7 @@ final class FilteredMail: ObservableObject {
     func toggle() {
         guard let mail else { return }
         guard mail.filters.set.gmailQuery != nil else {
-            mail.notice = "no ticked Gmail filter keeps mail off this Mac"
+            mail.notice = "no Gmail filter has skip download on"
             return
         }
         on.toggle()

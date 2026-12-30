@@ -97,7 +97,7 @@ enum MailHints {
         case .filtersStep where m.toolsStep && !m.agentStep:
             return MailHintSet(hints: [H("↩", m.tools.done ? "Continue" : "Install"), H("s", "Skip"), H("h", "Guide")])
         case .filtersStep where !m.agentStep:
-            return MailHintSet(hints: [H("↩", "Start the first download"), H("j k", "Move"), H("␣", "Tick"), H("a", "All on · off"), H("o", "Gmail's filters"), H("h", "Guide")])
+            return MailHintSet(hints: [H("↩", "Start the first download"), H("j k", "Move"), H("␣", "Skip download"), H("a", "All on · off"), H("o", "Gmail's filters"), H("h", "Guide")])
         case .unknown: return MailHintSet(hints: [])
         default: break
         }
