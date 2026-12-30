@@ -60,8 +60,8 @@ final class GoogleClientSetup: ObservableObject {
 
     /// What `i` asks for: a team's two files, or the one file Google just made.
     static func filesHint(_ kind: GoogleClientKind) -> String {
-        kind == .workspace ? "workspace.json and agent.json · copied into your data folder"
-            : "client_secret_….json from your Downloads · copied into your data folder"
+        kind == .workspace ? "workspace.json and agent.json · copied into your library"
+            : "client_secret_….json from your Downloads · copied into your library"
     }
 
     /// Checks for the file every 2 s while the Login screen shows the setup; stops itself once the file is there.

@@ -65,7 +65,7 @@ iOS, multiple signed-in accounts (designed for, not built).
 | **Reply deadline** | When the app expects an answer to the last outbound. |
 | **Draft** | A reply or new email waiting to be sent, stored as files in the data folder. |
 | **App session** | A Claude / Codex / Antigravity session the app started for a thread. |
-| **Data folder** | The app's on-disk store; it may be on an external disk. |
+| **Data folder** | The app's on-disk store; it may be on an external disk. The app calls it the **library** (§44). |
 | **MOSS** | The maker's own assistant, optional: an outside agent that uses the `mossmail` command like any other (§24). |
 
 ## 3. Platform and architecture
@@ -103,8 +103,8 @@ flowchart LR
 
 ### Where
 
-The path is a setting ("Data folder"), defaulting to **`~/MossEmail`**. It may
-be a volume on an external disk, mounted at that path. The placeholder folder
+The path is a setting, defaulting to **`~/MossEmail`**. On screen the data
+folder is the **library**, and another one can be opened (§44). It may be a volume on an external disk, mounted at that path. The placeholder folder
 under such a mount can be root-owned and locked (`555`), so nothing can be
 written there while the disk is away.
 
@@ -120,7 +120,7 @@ write:
 
 If either check fails, the app:
 
-- shows the full-window **"Data folder not found"** screen (path, what is
+- shows the full-window **"Your library isn't available"** screen (path, what is
   missing, "Waiting for the disk…" with a live spinner);
 - stops sync, sessions' file writes and every disk write; open editors keep
   their text in memory and are not saved;
@@ -138,21 +138,23 @@ If either check fails, the app:
   its own screen, never the Login screen, since the sign-in is fine. When the
   files can't be read or written (SQLite I/O, can't-open, read-only or
   permission errors, POSIX/Cocoa file errors, or the folder failing its check):
-  **"Your data folder is not accessible."** with the folder path (mode
+  **"Your library is not accessible."** with the folder path (mode
   FOLDER); otherwise **"Your mail index can't be opened."** with the path
   (mode INDEX). Both show the error and `↩` tries again; the status bar says
   "sync stopped".
 
 The CLI exits with code 3 and the message `data folder not found: <path>`.
 
-The only action that creates the marker is **Settings → Data folder →
-Initialize**, which the user runs once on a new, empty volume.
+Only these create the marker: leaving the first setup step (§43.6), **File → New
+Library…** (§44), and **Initialize** in Settings or `mossmail init` on a missing
+or empty folder.
 
 ### Layout
 
 ```
 ~/MossEmail/
   .moss-email-root.json            marker (see above)
+  settings.json                    the library's settings (section 44)
   events.jsonl                     append-only event log (drafts, sends, defers, sessions)
   index.sqlite                     rebuildable search/list index
   accounts/
@@ -175,9 +177,9 @@ Initialize**, which the user runs once on a new, empty volume.
     session.json                   agent, model, effort, thread, tmux target, state
 ```
 
-Settings that are not mail (data folder path, defaults, key preferences)
-live in the app's preferences on the internal disk, so the app can still
-start and explain the missing data folder.
+The app reads its settings from its preferences on the internal disk, so it can
+still start and explain the missing library. All but the library's place belong
+to the library (section 44).
 
 ## 5. Accounts and sign-in
 
@@ -289,7 +291,7 @@ session with a one-off agent/model/effort choice.
 
 Tabs, all keyboard-navigable (`⌘[` / `⌘]` switch tabs):
 
-- **General**: data folder path (+ Initialize), default reply window,
+- **General**: the library (open, new, back up; + Initialize), default reply window,
   business-days toggle.
 - **Account**: signed-in account, sign out, the `moss` label name.
 - **Sessions**: default agent / model / effort, maximum concurrent sessions,
@@ -2279,3 +2281,32 @@ Help → Licenses (also Settings → General) shows what the app is made with an
 `App/Licenses.swift`, texts from `scripts/vendor.sh` and `Licenses/`. A new library gets an entry there. Neovim's
 official build contains unibilium (LGPL): the build stays unchanged and the page names its source. ncurses comes
 from macOS.
+
+## 44. Libraries (user decision, 2026-12-29)
+
+The data folder is a **library**, as in Apple Music: one folder with everything, and the app can open another one. A
+library is still a plain folder, so agents and `mossmail` work with the one that is open.
+
+- **File menu**: New Library…, Open Library…, Open Recent, Show Library in Finder, Back Up Library…. The same in
+  Settings → General (`n` `o` `b`) and ⌘K. ⌥ held while the app opens asks which library to use.
+- **The app restarts to open another library.** Nothing of two libraries is ever in memory together. An open draft is
+  saved first; a send in its hold has to be undone or finished; working agents are named and stop, because an agent's
+  `mossmail` commands reach the library that is open.
+- **Settings belong to the library** (`settings.json`): look, reading, fetching, editor, notifications, agents.
+  They are copied into the app's preferences when it opens and written back a second after a change. A change made while
+  the disk is away is kept on the Mac and saved when it is back. On the Mac stay: the library's place, the recent
+  ones, window frames, open at login, updates. `LibrarySettings.names` is the list. A library from before this gets the
+  settings of the Mac it was used on.
+- **Back Up Library…** copies it to a new folder and compares every file with its original; nothing is fetched
+  meanwhile. The index is copied by SQLite and checked. `tmp/` and the setup browser's profile are left out. The copy has
+  its name only when it is complete; cancelled or failed, nothing stays. A backup holds the Gmail sign-in, and the
+  panel says so. **To restore, open the backup.**
+- **Sent after the backup**: such a draft is still a draft in the backup. After the first fetch, and again after the
+  older mail is downloaded, a draft with the same recipients, subject, text and attachments as an email Gmail has as sent
+  since is recorded as sent. The open draft is left alone.
+- **Agent sessions** follow their library to its new place. Claude goes on with its conversation; Codex and
+  Antigravity start a new one, with the session's files and summary.
+- **Skill links** (`~/.claude/skills/gmail` and the others) that point to another library are pointed at the open one.
+- `mossmail` still says `data folder not found: <path>`: agents know that message.
+- Tests: a debug build with its own bundle id and `-previewOnly YES -testLibrary YES`; `-testPanelPath <folder>` answers
+  the panels, `-testChooser YES` asks at launch.

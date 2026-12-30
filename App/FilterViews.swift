@@ -118,6 +118,9 @@ extension AppModel {
         case .general where chars == "u": Updates.shared.press(); return true
         case .general where chars == "a": toggleAutomaticUpdates(); return true
         case .general where chars == "e": LogExport.shared.ask(self); return true
+        case .general where chars == "o": openLibrary(); return true
+        case .general where chars == "n": newLibrary(); return true
+        case .general where chars == "b": backUpLibrary(); return true
         default: return false
         }
     }

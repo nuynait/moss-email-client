@@ -34,7 +34,7 @@ struct LoginView: View {
     @ViewBuilder private var content: some View {
         Text("› MOSS MAIL").font(Theme.mono(15, .semibold)).foregroundStyle(Theme.amber).kerning(1)
         Text("Sign in to your Gmail account.").font(Theme.mono(19, .medium)).foregroundStyle(Theme.bright)
-        Text("Mail, drafts and session records are stored in the data folder (\(AppModel.tildePath(mail.dataFolder.path))). The sign-in token is kept there too, readable only by your Mac user.")
+        Text("Mail, drafts and session records are stored in your library (\(AppModel.tildePath(mail.dataFolder.path))). The sign-in token is kept there too, readable only by your Mac user.")
             .font(Theme.mono(13)).foregroundStyle(Theme.dim).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
         AccountKindPicker(setup: setup).padding(.top, 4)
         if setup.hasClient {
@@ -103,7 +103,7 @@ struct SignInView: View {
             (Text("The app asks to read, label and send your mail (Gmail scopes ")
              + Text("gmail.modify").foregroundStyle(Theme.bright) + Text(", ")
              + Text("gmail.send").foregroundStyle(Theme.bright)
-             + Text("). The sign-in is kept in your data folder (accounts/…/auth, readable only by your Mac user)."))
+             + Text("). The sign-in is kept in your library (accounts/…/auth, readable only by your Mac user)."))
                 .font(Theme.mono(13)).foregroundStyle(Theme.dim).lineSpacing(4)
             VStack(spacing: 0) {
                 stepRow(0, step, "browser opened", "accounts.google.com")
@@ -171,16 +171,16 @@ struct StorageFailedView: View {
     var body: some View {
         CenteredPanel(width: 760) {
             Text("› MOSS MAIL").font(Theme.mono(15, .semibold)).foregroundStyle(Theme.amber).kerning(1)
-            Text(inaccessible ? "Your data folder is not accessible." : "Your mail index can't be opened.")
+            Text(inaccessible ? "Your library is not accessible." : "Your mail index can't be opened.")
                 .font(Theme.mono(19, .medium)).foregroundStyle(Theme.bright)
             HStack(spacing: 10) {
-                Text("DATA FOLDER").font(Theme.mono(12, .semibold)).foregroundStyle(Theme.dim).kerning(1)
+                Text("LIBRARY").font(Theme.mono(12, .semibold)).foregroundStyle(Theme.dim).kerning(1)
                 Text(path).font(Theme.mono(15, .semibold)).foregroundStyle(Theme.bright).textSelection(.enabled)
             }
             .padding(.top, 2)
             Text(inaccessible
                  ? "MOSS Mail can't read or write files in it. If its disk was just unplugged or plugged back in, wait a moment and try again. You are still signed in; nothing needs to be set up again."
-                 : "The index (index.sqlite in the data folder) would not open. You are still signed in, and your mail and drafts are safe in the data folder.")
+                 : "The index (index.sqlite in your library) would not open. You are still signed in, and your mail and drafts are safe in the library.")
                 .font(Theme.mono(13)).foregroundStyle(Theme.dim).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
             Text(why).font(Theme.mono(13)).foregroundStyle(Theme.red).textSelection(.enabled)
             HStack(spacing: 10) {

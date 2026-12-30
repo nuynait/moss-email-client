@@ -252,6 +252,12 @@ final class MailPalette: ObservableObject {
         }
         act("settings", "Settings…", "gearshape", key: "⌘,", .app, "preferences options account") { [weak m] in m?.openSettings() }
         act("help", "Keyboard shortcuts", "keyboard", key: "?", .app, "help keys") { [weak m] in m?.openHelp() }
+        act("openLibrary", "Open library…", "folder", .app, "data folder switch another restore backup") { [weak m] in m?.openLibrary() }
+        act("newLibrary", "New library…", "folder.badge.plus", .app, "data folder create empty") { [weak m] in m?.newLibrary() }
+        act("backUpLibrary", "Back up library…", "externaldrive.badge.timemachine", .app, "data folder backup copy save export") { [weak m] in m?.backUpLibrary() }
+        for path in m.otherLibraries {
+            act("library:\(path)", "Open library: \(path)", "folder", .app, "recent data folder switch") { [weak m] in m?.openRecentLibrary(path) }
+        }
         act("list", m.look.showList ? "Hide the topic list" : "Show the topic list", "sidebar.left", key: "⌃⌘S", .app, "sidebar split") { [weak m] in
             guard let m else { return }
             withAnimation(MS.spring) { m.look.showList.toggle() }

@@ -140,8 +140,15 @@ public struct AgentSessionRecord: Codable, Equatable, Sendable, Identifiable {
     /// Claude Code keeps a session's transcript under `~/.claude/projects/<slug of the working folder>/`. Each app
     /// session has its own working folder, so that project folder holds only this session's history.
     /// The agents note the folder's real path: a data folder reached through a link has another name there.
+    /// Resolved as far as it exists: the library may have been moved away.
     var realWorkdir: String {
-        realpath(workdir, nil).map { p in defer { free(p) }; return String(cString: p) } ?? workdir
+        var dir = workdir, rest = ""
+        while dir != "/", !dir.isEmpty {
+            if let p = realpath(dir, nil) { defer { free(p) }; return String(cString: p) + rest }
+            rest = "/" + (dir as NSString).lastPathComponent + rest
+            dir = (dir as NSString).deletingLastPathComponent
+        }
+        return workdir
     }
 
     public var claudeProjectFolder: String { claudeProjectFolder(home: NSHomeDirectory()) }
@@ -184,6 +191,24 @@ public struct AgentSessionStore: Sendable {
     public func update(_ record: AgentSessionRecord) throws {
         guard load(record.id) != nil else { return }
         try folder.writeJSON(record, to: directory(record.id) + "/session.json")
+    }
+
+    /// The library was moved, or it is a copy of another one (§44): its sessions work in their folders here. Claude
+    /// keeps a conversation under the folder's path, so it gets a copy under the new one; the other two agents start a
+    /// new conversation.
+    public func followMove(home: String = NSHomeDirectory()) {
+        let fm = FileManager.default
+        for old in list() where old.workdir != workdir(old.id) && fm.fileExists(atPath: workdir(old.id)) {
+            var r = old
+            r.workdir = workdir(old.id)
+            if old.agent == .claude {
+                let from = old.claudeProjectFolder(home: home), to = r.claudeProjectFolder(home: home)
+                if from != to, fm.fileExists(atPath: from), !fm.fileExists(atPath: to) { try? fm.copyItem(atPath: from, toPath: to) }
+            } else {
+                r.conversationId = nil
+            }
+            try? update(r)
+        }
     }
 
     /// Archive = delete forever (§13): the session folder and the agent's transcript. The caller stops the process.

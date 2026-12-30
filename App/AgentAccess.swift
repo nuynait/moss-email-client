@@ -80,6 +80,7 @@ final class AgentAccess: ObservableObject {
             return
         }
         AgentSkillInstall.sync(mail.dataFolder)
+        if !mail.previewOnly || UserDefaults.standard.bool(forKey: "testTools") { AgentSkillInstall.follow(mail.dataFolder) }
         hasClient = agent.hasClient
         let t = agent.token
         signedIn = hasClient && t != nil

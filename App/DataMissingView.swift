@@ -1,7 +1,7 @@
 import MossMailCore
 import SwiftUI
 
-/// "Data folder not found" (DESIGN.md §4). Everything stops; nothing is written.
+/// The library (its data folder) can't be found (DESIGN.md §4). Everything stops; nothing is written.
 struct DataMissingView: View {
     @EnvironmentObject private var folder: DataFolderMonitor
 
@@ -41,7 +41,7 @@ struct DataMissingView: View {
     private var header: some View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.red)
-            Text(problem == .markerMissing ? "DATA FOLDER NOT INITIALIZED" : "DATA FOLDER NOT FOUND")
+            Text(problem == .markerMissing ? "NOT A LIBRARY" : "LIBRARY NOT FOUND")
                 .font(Theme.mono(18, .semibold)).tracking(1.5).foregroundStyle(Theme.red)
             Spacer()
             if let since = folder.unavailableSince {
@@ -55,7 +55,7 @@ struct DataMissingView: View {
     private var pathLine: some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
             Text(AppModel.tildePath(folder.path)).font(Theme.mono(16, .semibold)).foregroundStyle(Theme.bright)
-            Text("all mail, attachments, drafts, tracking and session records live here")
+            Text("your library's folder: mail, drafts, tracking, settings and sessions")
                 .font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
         }
         .padding(.horizontal, 24).padding(.vertical, 18)
@@ -69,7 +69,7 @@ struct DataMissingView: View {
             check(true, "\(AppModel.tildePath(folder.path)) exists", "")
             switch p {
             case .markerMissing:
-                check(false, "\(DataFolderMarker.fileName) not found", "(not a MOSS Mail data folder, or its disk is not attached)")
+                check(false, "\(DataFolderMarker.fileName) not found", "(not a MOSS Mail library, or its disk is not attached)")
                 if !folder.strayEntries.isEmpty {
                     check(false, "\(folder.strayEntries.count) other item(s) in the folder",
                           "(\(folder.strayEntries.prefix(3).joined(separator: ", ")))")
@@ -101,7 +101,7 @@ struct DataMissingView: View {
                     .foregroundStyle(Theme.dimmer)
             }
             .font(Theme.mono(13.5))
-            Text("if the folder lives on an external disk, attach it · to use a new or different folder, open Settings (⌘,): change the path, or press i to initialize an empty folder")
+            Text("if it is on an external disk, attach the disk · ↩ checks again · o opens another library · a new, empty one: File → New Library…")
                 .font(Theme.mono(12.5)).foregroundStyle(Theme.faint).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 24).padding(.vertical, 18)

@@ -89,7 +89,9 @@ final class AgentSessions: ObservableObject {
         DataPaths(root: folder.path).moveOldClients()
         _ = Self.tmuxConfig
         AgentCatalog.refreshInstalled()
-        store = AgentSessionStore(folder: folder)
+        let store = AgentSessionStore(folder: folder)
+        if !Self.preview { store.followMove() }
+        self.store = store
         reload()
         // Agents that were still working when the app quit: stopped once they finish.
         if !Self.preview { for r in sessions where hasPane(r) { watch(r.id) } }
@@ -123,7 +125,8 @@ final class AgentSessions: ObservableObject {
     /// The agent is still running.
     func isLive(_ s: AgentSessionRecord) -> Bool { panes[s.tmuxSession].map { $0 == nil } ?? false }
 
-    var hasWorkingAgent: Bool { sessions.contains { isLive($0) && !needsYou.contains($0.id) } }
+    var hasWorkingAgent: Bool { workingCount > 0 }
+    var workingCount: Int { sessions.filter { isLive($0) && !needsYou.contains($0.id) }.count }
 
     func status(_ s: AgentSessionRecord) -> String {
         if opening[s.id] != nil { return "◌ resuming" }
@@ -185,7 +188,7 @@ final class AgentSessions: ObservableObject {
                threadId: String? = nil, allowedTools: [String] = [], files: [String: String] = [:],
                remember: Bool = true) throws -> AgentSessionRecord {
         if Self.preview { throw SessionError("previews don't start agent sessions") }
-        guard let store else { throw SessionError("the data folder is not ready") }
+        guard let store else { throw SessionError("the library is not there") }
         let id = AgentSessionRecord.newId()
         let record = AgentSessionRecord(id: id, kind: kind, agent: choice.agent, model: choice.model, effort: choice.effort,
                                         title: title, accountId: accountId, threadId: threadId, workdir: store.workdir(id))
@@ -467,6 +470,16 @@ final class AgentSessions: ObservableObject {
                 if state == .working || state == .needsYou || r.kind == .googleSetup { continue }
             }
             Self.end(r, store: store)
+        }
+    }
+
+    /// Opening another library: every agent of this one stops. One that went on would work in this library while its
+    /// `mossmail` commands reach the other one.
+    func stopAllForQuit() {
+        guard !Self.preview, let live = Self.listPanes() else { return }
+        for r in sessions where live[r.tmuxSession] != nil {
+            Self.end(r, store: store)
+            if r.kind.usesBrowser { SessionBrowser.close(r) }
         }
     }
 

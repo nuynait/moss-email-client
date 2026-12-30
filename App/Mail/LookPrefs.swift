@@ -94,6 +94,16 @@ final class LookPrefs: ObservableObject {
         dimInactiveSide = defaults.object(forKey: Keys.dimInactiveSide) == nil ? true : defaults.bool(forKey: Keys.dimInactiveSide)
     }
 
+    /// The library's settings were loaded after the start (its disk came back).
+    func reload() {
+        let now = LookPrefs()
+        look = now.look
+        appearance = now.appearance
+        showList = now.showList
+        trackedByStatus = now.trackedByStatus
+        dimInactiveSide = now.dimInactiveSide
+    }
+
     /// The look in use: the Mail look until one is picked (the picker shows on top of it).
     var current: AppLook { look ?? .mail }
     var isMail: Bool { current == .mail }

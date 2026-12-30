@@ -11,7 +11,7 @@ struct SignaturesPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let a = mail.account {
-                Text("for \(a.email) · stored with the account in the data folder")
+                Text("for \(a.email) · stored with the account in your library")
                     .font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
                     .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 6)
                 toggle(0, "Insert in new drafts", model.signatures.insertInNewDrafts,

@@ -112,6 +112,21 @@ enum AgentSkillInstall {
         try fm.createSymbolicLink(atPath: t.link, withDestinationPath: skillDir(df))
     }
 
+    /// A link to another library's copy of the skill is pointed at the open one's: that library may be deleted, or on a
+    /// disk that isn't connected.
+    static func follow(_ df: DataFolder) {
+        let fm = FileManager.default, ours = skillDir(df)
+        guard fm.fileExists(atPath: ours + "/SKILL.md") else { return }
+        let known = RecentLibraries.list(.standard).map { DataFolder(path: $0).path }
+        for t in targets {
+            guard let to = try? fm.destinationOfSymbolicLink(atPath: t.link), to != ours, to.hasSuffix("/skills/gmail") else { continue }
+            let root = DataFolder(path: String(to.dropLast("/skills/gmail".count)))
+            guard root.path != df.path, known.contains(root.path) || fm.fileExists(atPath: root.markerPath) else { continue }
+            try? fm.removeItem(atPath: t.link)
+            try? fm.createSymbolicLink(atPath: t.link, withDestinationPath: ours)
+        }
+    }
+
     /// Removes the link (only a link of ours).
     static func uninstall(_ t: Target, _ df: DataFolder) {
         guard case .installed = state(t, df), (try? FileManager.default.destinationOfSymbolicLink(atPath: t.link)) != nil else { return }
@@ -205,7 +220,7 @@ struct IntegrationsPanel: View {
         switch s {
         case .noAgent: return "\(AppModel.tildePath(t.dir)) does not exist"
         case .notInstalled: return AppModel.tildePath(t.link)
-        case .installed(let via): return AppModel.tildePath(t.link) + (via.map { " · through \($0)'s link" } ?? " → the data folder's copy")
+        case .installed(let via): return AppModel.tildePath(t.link) + (via.map { " · through \($0)'s link" } ?? " → your library's copy")
         case .other(let path): return "\(AppModel.tildePath(t.link)) is \(path) · installing moves it aside"
         }
     }

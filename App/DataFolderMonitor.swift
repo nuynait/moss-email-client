@@ -113,6 +113,8 @@ final class DataFolderMonitor: ObservableObject {
             if new.isReady {
                 unavailableSince = nil
                 UserDefaults.standard.set(true, forKey: Self.everReadyKey)
+                // Its settings first: what follows reads them.
+                LibraryKeeper.shared.opened(folder)
             } else if unavailableSince == nil { unavailableSince = Date() }
             if new.isReady != state.isReady || new.folderPath != state.folderPath { Self.log(new, folder) }
             state = new

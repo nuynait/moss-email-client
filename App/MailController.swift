@@ -188,7 +188,8 @@ final class MailController: ObservableObject {
 
     private func dataFolderChanged(_ state: DataFolderState) {
         if state.isReady {
-            if engine == nil { loadAccount() } else { fetchSoon() }
+            // Another folder is loaded from the start: the engine and the index belong to the one they were opened in.
+            if engine == nil || loadedPath != state.folderPath { loadAccount() } else { fetchSoon() }
         } else {
             // Fail closed: stop everything that touches the folder and close the index file on it.
             stopSync()
@@ -206,6 +207,7 @@ final class MailController: ObservableObject {
     func loadAccount() {
         guard folder.state.isReady else { accountState = .unknown; return }
         let df = dataFolder
+        loadedPath = df.path
         if engine != nil { stopSync(); engine = nil }
         closeIndex()
         do {
@@ -245,6 +247,7 @@ final class MailController: ObservableObject {
     }
 
     private var indexRetries = 0
+    private var loadedPath: String?
 
     /// `-startStorageFailed`: screenshots of the storage screen without unplugging a disk.
     func showStorageFailedForTest(inaccessible: Bool) {
@@ -481,10 +484,26 @@ final class MailController: ObservableObject {
     }
 
     /// Fetching should be happening now (signed in, data folder there, Mac awake).
-    var shouldFetch: Bool { accountState == .ready && folder.state.isReady && !asleep }
+    var shouldFetch: Bool { accountState == .ready && folder.state.isReady && !asleep && !paused }
+
+    /// While the library is backed up: what is being fetched is finished or stopped, and nothing starts.
+    private var paused = false
+
+    func pauseFetching() async {
+        paused = true
+        let loop = fetchLoop, older = backfillTask
+        stopSync()
+        await loop?.value
+        await older?.value
+    }
+
+    func resumeFetching() {
+        paused = false
+        if accountState == .ready { startSync() }
+    }
 
     func startSync() {
-        guard fetchLoop == nil, engine != nil, !previewOnly else { return }
+        guard fetchLoop == nil, engine != nil, !previewOnly, !paused else { return }
         fetchLoop = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
@@ -541,6 +560,7 @@ final class MailController: ObservableObject {
                 stalledSince = nil
             }
             if bannerHidden { bannerHidden = false }
+            if !settledSent { settledSent = true; settleSentDrafts() }
         } catch is DataFolderUnavailable {
             // The folder monitor shows its own screen.
         } catch is CancellationError {
@@ -557,6 +577,28 @@ final class MailController: ObservableObject {
         checkStall()
     }
 
+    /// The draft on screen, which is left alone here.
+    var openDraft: () -> String? = { nil }
+    var onDraftsSettled: (() -> Void)?
+    private var settledSent = false
+
+    /// Drafts whose email Gmail already has as sent, as in a library restored from a backup (DESIGN.md §44): looked for
+    /// once Gmail was read, and again when the older mail is here.
+    private func settleSentDrafts() {
+        guard let drafts, let index else { return }
+        let open = Set([openDraft()].compactMap { $0 })
+        Task.detached(priority: .utility) { [weak self] in
+            guard let n = try? drafts.settleAlreadySent(in: index, except: open), n > 0 else { return }
+            await self?.settled(n)
+        }
+    }
+
+    private func settled(_ n: Int) {
+        AppLog.shared.write(.info, "drafts", "\(n) already sent, taken off the drafts")
+        notice = n == 1 ? "a draft was already sent · it is in Sent now" : "\(n) drafts were already sent · they are in Sent now"
+        onDraftsSettled?()
+    }
+
     private func startBackfill() {
         guard backfillTask == nil, let engine else { return }
         backfillTask = Task { [weak self] in
@@ -565,7 +607,7 @@ final class MailController: ObservableObject {
                 guard let self else { return }
                 guard self.shouldFetch else { try? await Task.sleep(nanoseconds: 10_000_000_000); continue }
                 do {
-                    if try await engine.backfill(pages: 1) { break }
+                    if try await engine.backfill(pages: 1) { self.settleSentDrafts(); break }
                     failures = 0
                     self.reloadRows()
                 } catch {

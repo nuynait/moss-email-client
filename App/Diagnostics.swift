@@ -98,7 +98,7 @@ final class LogExport: ObservableObject {
     }
 
     /// Only these settings are written: none of them can hold an address, a name or mail.
-    private static let settings = ["look", "appearance", "showList", "dimInactiveSide", "trackedByStatus", "replyWindow", "fetchForegroundSeconds",
+    private static let settings = ["look", "appearance", "mailShowList", "dimInactiveSide", "trackedByStatus", "replyWindow", "fetchForegroundSeconds",
                                    "fetchBackgroundSeconds", "vimEditing", "wrapWidth", "wrapOnOpen", "joinOnSave", "keepVersions",
                                    "notifyTrackedReplies", "notifyTrackedAfterSummary", "notifyThreadReplies", "notifyAllMail",
                                    "autoSummary", "autoMessageSummaries", "summaryAgent", "summaryModel", "summaryEffort", "agentLast",

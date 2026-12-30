@@ -319,9 +319,12 @@ extension KeySheet {
             KeyEntry("⎋", "close settings"),
         ]),
         KeySection("settingsGeneral", "Settings · General", [
-            KeyEntry("↩", "data folder: choose the folder · reply window: change it"),
+            KeyEntry("o", "open another library, or a backup; MOSS Mail restarts with it (both looks)"),
+            KeyEntry("n", "new library: empty, with its own sign-in and settings (both looks)"),
+            KeyEntry("b", "back up the library: a checked copy of everything in it (both looks)"),
+            KeyEntry("↩", "library: open another one · reply window: change it"),
             KeyEntry("␣", "reply window: next business day · 24 h · 48 h"),
-            KeyEntry("i", "initialize the data folder (missing or empty folder)"),
+            KeyEntry("i", "make a library at this place (missing or empty folder)"),
             KeyEntry("l", "open at login: on / off (both looks)"),
             KeyEntry("u", "check for updates · download · restart into a ready one (both looks)"),
             KeyEntry("a", "update automatically: on / off (both looks)"),
@@ -417,7 +420,7 @@ extension KeySheet {
             KeyEntry("l", "light"),
             KeyEntry("d", "dark"),
             KeyEntry("a", "automatic (follows macOS)"),
-            KeyEntry("c", "first launch: keep the mail in another folder"),
+            KeyEntry("c", "first launch: keep the library in another place, or open one you have"),
             KeyEntry("h", "first launch: the guide, at this step"),
             KeyEntry("↩", "continue with the chosen look"),
         ]),
@@ -432,9 +435,10 @@ extension KeySheet {
             KeyEntry("h", "the guide, at this step"),
             KeyEntry("⎋", "close"),
         ]),
-        KeySection("dataFolder", "Data folder not available", note: "the app is paused; nothing is written", [
-            KeyEntry("↩", "Mail look: check the folder again"),
-            KeyEntry("⌘,", "Settings → General: choose or set up a folder"),
+        KeySection("dataFolder", "Library not available", note: "the app is paused; nothing is written", [
+            KeyEntry("↩", "check for it again"),
+            KeyEntry("o", "open another library"),
+            KeyEntry("⌘,", "Settings → General: open, make or set up a library"),
         ]),
         KeySection("filtersStep", "Mail filters before the first download", [
             KeyEntry("↩", "start the first download"),

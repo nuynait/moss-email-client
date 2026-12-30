@@ -327,7 +327,7 @@ struct MailFetchStatus: View {
     }
 
     private func state(now: Date) -> (String, Color, String) {
-        guard folder.state.isReady else { return ("Paused", MS.danger, "The data folder isn't available, so nothing is fetched") }
+        guard folder.state.isReady else { return ("Paused", MS.danger, "Your library isn't available, so nothing is fetched") }
         switch mail.accountState {
         case .ready: break
         case .signingIn: return ("Signing in…", MS.warn, "Waiting for Google")

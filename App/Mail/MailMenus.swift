@@ -340,7 +340,7 @@ struct MailMenuBarView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "externaldrive.badge.exclamationmark").foregroundStyle(MS.danger)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Data folder not found").font(MS.font(12.5, .semibold)).foregroundStyle(MS.danger)
+                        Text("Library not found").font(MS.font(12.5, .semibold)).foregroundStyle(MS.danger)
                         Text(AppModel.tildePath(folder.path)).font(MS.small).foregroundStyle(MS.muted).lineLimit(1)
                     }
                     Spacer()

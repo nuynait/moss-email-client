@@ -68,7 +68,7 @@ enum MailHints {
         // Panels over the window, top-most first (as MailOverlayLayer and MailComposeOverlays stack them).
         if m.look.look == nil {
             var set = lookPicker
-            if mail.accountState != .ready { set.hints += [H("c", "Change the folder"), H("h", "Guide")] }
+            if mail.accountState != .ready { set.hints += [H("c", "Library"), H("h", "Guide")] }
             return set
         }
         if let a = m.agentAccess.approval { return approval(choices: a.approval.choices.map(\.id)) }
@@ -89,7 +89,7 @@ enum MailHints {
         if state.focus == .pane { return agentPane }
 
         // Setup and paused.
-        if m.isPaused { return MailHintSet(hints: [H("↩", "Check again"), H("⌘,", "Settings")]) }
+        if m.isPaused { return MailHintSet(hints: [H("↩", "Check again"), H("o", "Open another library"), H("⌘,", "Settings")]) }
         switch mail.accountState {
         case .signedOut, .failed: return signIn(mail.clientSetup, apiOff: mail.gmailAPIOff)
         case .signingIn: return MailHintSet(hints: [H("r", "Open the page again"), H("y", "Copy the link"), H("h", "Guide"), .esc("Cancel")])

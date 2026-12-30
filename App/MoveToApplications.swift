@@ -81,12 +81,8 @@ enum MoveToApplications {
         // read-only place, as it does with downloads that weren't moved by hand, and updates couldn't replace it.
         run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", target.path])
         if !onImage { try? fm.trashItem(at: here, resultingItemURL: nil) }
-        // Opened once this copy is gone; the disk image is ejected then too.
-        let script = "while kill -0 \(me) 2>/dev/null; do sleep 0.1; done; open \"$1\"; [ -z \"$2\" ] || { sleep 2; hdiutil detach -quiet \"$2\"; }"
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", script, "sh", target.path, onImage ? volume(here) : ""]
-        try p.run()
+        // The disk image is ejected then too.
+        try Relaunch.afterQuit(target, eject: onImage ? volume(here) : "")
         AppLog.shared.write(.info, "app", "moved to \(target.deletingLastPathComponent().path)")
     }
 

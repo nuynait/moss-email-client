@@ -643,7 +643,7 @@ struct MailSignInStep: View {
             scope("eye", "Read your mail and labels")
             scope("paperplane", "Send mail you approve")
             scope("tag", "Add and remove the label for tracked topics")
-            Text("Your sign-in is stored in the data folder on this Mac, readable only by your Mac user.")
+            Text("Your sign-in is stored in your library on this Mac, readable only by your Mac user.")
                 .font(MS.small).foregroundStyle(MS.muted).lineSpacing(1.5)
                 .fixedSize(horizontal: false, vertical: true).padding(.top, 4)
         }
@@ -956,7 +956,7 @@ struct MailDataMissing: View {
                 .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(MS.dangerBg))
                 .padding(.bottom, 16)
             Text(title).font(MS.font(22, .bold)).padding(.bottom, 6)
-            (Text("MOSS Mail keeps your mail in ") + Text(AppModel.tildePath(folder.path)).foregroundColor(MS.ink).bold()
+            (Text("Your library is ") + Text(AppModel.tildePath(folder.path)).foregroundColor(MS.ink).bold()
              + Text(". \(explanation)"))
                 .foregroundStyle(MS.muted).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 16)
@@ -976,8 +976,8 @@ struct MailDataMissing: View {
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(MS.line, lineWidth: 1))
             HStack(spacing: 8) {
                 MButton("Try Again", icon: "arrow.clockwise", kind: .primary, small: false, help: "Check the folder again (↩)") { folder.recheck() }
-                MButton("Choose Another Folder…", icon: "folder", small: false, help: "Use a different data folder") {
-                    model.chooseDataFolder()
+                MButton("Open Another Library…", icon: "folder", small: false, help: "MOSS Mail restarts with it (o)", key: "o") {
+                    model.openLibrary()
                 }
                 Spacer()
                 TimelineView(.periodic(from: .now, by: 5)) { ctx in
@@ -985,7 +985,7 @@ struct MailDataMissing: View {
                 }
             }
             .padding(.top, 18)
-            Text("A new, empty data folder is set up in Settings (⌘,) → General.")
+            Text("A new, empty library is made with File → New Library…")
                 .font(MS.small).foregroundStyle(MS.faint).padding(.top, 14)
         }
         .frame(width: 580)
@@ -995,9 +995,9 @@ struct MailDataMissing: View {
 
     private var title: String {
         switch problem {
-        case .markerMissing, .markerInvalid: return "This isn't a MOSS Mail data folder"
-        case .notWritable: return "MOSS Mail can't write to your data folder"
-        default: return "Your data folder isn't available"
+        case .markerMissing, .markerInvalid: return "This isn't a MOSS Mail library"
+        case .notWritable: return "MOSS Mail can't write to your library"
+        default: return "Your library isn't available"
         }
     }
 
@@ -1050,11 +1050,11 @@ struct MailStorageFailed: View {
                 .frame(width: 64, height: 64)
                 .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(MS.warnBg))
                 .padding(.bottom, 16)
-            Text(inaccessible ? "Your data folder can't be used" : "Your mail index can't be opened")
+            Text(inaccessible ? "Your library can't be used" : "Your mail index can't be opened")
                 .font(MS.font(22, .bold)).padding(.bottom, 6)
             Text(inaccessible
                  ? "MOSS Mail can't read or write files in it. If its disk was just unplugged or plugged back in, wait a moment and try again. You are still signed in; nothing needs to be set up again."
-                 : "The index (index.sqlite in the data folder) would not open. You are still signed in, and your mail and drafts are safe in the data folder.")
+                 : "The index (index.sqlite in your library) would not open. You are still signed in, and your mail and drafts are safe in the library.")
                 .foregroundStyle(MS.muted).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 16)
             VStack(alignment: .leading, spacing: 8) {
@@ -1145,7 +1145,7 @@ struct MailLookPicker: View {
                 }
                 .padding(.horizontal, 32).padding(.top, 26).padding(.bottom, 24)
                 HStack {
-                    if !returning { MailGuideButton(id: "look-and-data-folder") }
+                    if !returning { MailGuideButton(id: "look-and-library") }
                     Spacer()
                     MButton("Continue", kind: .primary, small: false, help: "Continue (↩)", key: "↩") { model.leaveLookPicker() }
                 }
@@ -1161,6 +1161,12 @@ struct MailLookPicker: View {
         .animation(MS.spring, value: flow.lookChoice)
     }
 
+    /// The library had an account before.
+    private var used: Bool {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path + "/accounts")) ?? []
+        return names.contains { $0.hasPrefix("a-") }
+    }
+
     /// Where the mail goes: the default is right for almost everyone.
     private var dataFolderLine: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1168,15 +1174,16 @@ struct MailLookPicker: View {
                 Image(systemName: "folder").font(MS.font(15, .medium)).foregroundStyle(MS.accent).frame(width: 22)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text("Your mail is kept in").foregroundStyle(MS.ink3)
+                        Text(folder.state.isReady ? "Your library is" : "Your library will be").foregroundStyle(MS.ink3)
                         Text(AppModel.tildePath(folder.path)).font(MS.font(13, .semibold)).lineLimit(1).truncationMode(.middle)
                     }
-                    Text(folder.state.isReady ? "MOSS Mail has used this folder before, and carries on with it."
-                         : "Only change it if you want your mail somewhere else, for example on a bigger disk.")
+                    Text(!folder.state.isReady ? "One folder with your mail, drafts and settings. Change it if you want it somewhere else, or if you have a library already."
+                         : (used ? "MOSS Mail has used this library before, and carries on with it." : "It is new and empty."))
                         .font(MS.small).foregroundStyle(MS.muted)
                 }
                 Spacer(minLength: 8)
-                MButton("Change…", help: "Keep the mail in another folder (c)", key: "c") { model.chooseSetupFolder() }
+                MButton(folder.state.isReady ? "Open Another…" : "Change…",
+                        help: folder.state.isReady ? "Another library; MOSS Mail restarts with it (c)" : "Another place, or a library you have (c)", key: "c") { model.chooseSetupFolder() }
             }
             .padding(.horizontal, 14).padding(.vertical, 11)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(MS.card))
@@ -1349,7 +1356,7 @@ extension AppModel {
             case "l": look.appearance = .light
             case "d": look.appearance = .dark
             case "a": look.appearance = .automatic
-            case "h" where mail.accountState != .ready: GuideWindow.open(self, "look-and-data-folder")
+            case "h" where mail.accountState != .ready: GuideWindow.open(self, "look-and-library")
             case "c" where mail.accountState != .ready: chooseSetupFolder()
             default:
                 if keyCode == 123 || keyCode == 124 { flow.lookChoice = flow.lookChoice == .mail ? .terminal : .mail }
@@ -1362,10 +1369,6 @@ extension AppModel {
             if chars == "?" { openHelp() }
             if chars == "h" { GuideWindow.open(self, "first-download") }
             if chars == "l" { LoginItem.shared.toggle() }
-            return true
-        }
-        if !dataFolder.state.isReady, !inText, isReturn, !isSettingsScreen {
-            dataFolder.recheck()
             return true
         }
         if inText, isEscape, case .tab(7) = screen {

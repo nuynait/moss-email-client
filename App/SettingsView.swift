@@ -14,7 +14,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
                 Text("SETTINGS").font(Theme.mono(15, .semibold)).tracking(1.5).foregroundStyle(Theme.amber)
-                Text("changes save as you make them · stored on the Mac, not in the data folder")
+                Text("changes save as you make them · kept in your library")
                     .font(Theme.mono(13)).foregroundStyle(Theme.dimmer)
             }
             .padding(.bottom, 16)
@@ -86,12 +86,16 @@ struct SettingsView: View {
 
     private var general: some View {
         VStack(alignment: .leading, spacing: 0) {
-            row(.dataFolder, "Data folder") {
-                HStack(spacing: 12) {
-                    PathBox(AppModel.tildePath(folder.path))
-                    KeyCap("↩"); Text("change").foregroundStyle(Theme.dimmer)
-                }
+            row(.dataFolder, "Library") {
+                PathBox(AppModel.tildePath(folder.path))
                 dataFolderStatus
+                HStack(spacing: 12) {
+                    KeyCap("o"); Text("open another").foregroundStyle(Theme.text)
+                    KeyCap("n"); Text("new library").foregroundStyle(Theme.text)
+                    KeyCap("b"); Text("back up").foregroundStyle(Theme.text)
+                }
+                Text("one folder with your mail, drafts, follow-ups, sessions, settings and sign-in · MOSS Mail restarts to open another one")
+                    .foregroundStyle(Theme.dimmer)
             }
             row(.replyWindow, "Reply window") {
                 HStack(spacing: 12) {

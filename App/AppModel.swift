@@ -313,6 +313,8 @@ final class AppModel: ObservableObject {
         return t
     }()
     private var forwards: Set<AnyCancellable> = []
+    /// The library that opens after this quit (Library.swift).
+    var nextLibrary: String?
     /// Set by the app delegate: opens (or brings forward) the main window.
     var openMainWindow: (() -> Void)?
     var isWindowInFront: () -> Bool = { false }
@@ -366,6 +368,13 @@ final class AppModel: ObservableObject {
             if self.mail.accountState == .filtersStep { self.tools.reload(); self.toolsStep = true }
         }
         mail.sessions.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &forwards)
+        mail.openDraft = { [weak self] in self?.compose?.record.draftId }
+        mail.onDraftsSettled = { [weak self] in self?.reloadDrafts() }
+        LibraryKeeper.shared.onLoaded = { [weak self] in
+            guard let self else { return }
+            self.settings = AppSettings.load()
+            self.look.reload()
+        }
         // The Mail look's thread beside the list follows the selection, the screen and new mail.
         // Marked as loading in the same moment the selection moves, so the right side never draws the new row
         // without its thread (MailWorkspace.detail keeps the shown thread until it comes).
@@ -1344,7 +1353,9 @@ final class AppModel: ObservableObject {
     }
 
     /// `c` on the welcome card: another place for the mail. A folder with other things in it gets a MossEmail folder.
+    /// Once there is a library, or when the person picks one, that library is opened instead.
     func chooseSetupFolder() {
+        if dataFolder.state.isReady { openLibrary(); return }
         guard !mail.previewOnly else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -1355,20 +1366,9 @@ final class AppModel: ObservableObject {
         panel.message = "Where should MOSS Mail keep your mail?"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         MailSetupFlow.shared.folderError = nil
-        update { $0.dataFolderPath = Self.tildePath(DataFolderMonitor.place(in: url.path)) }
-    }
-
-    func chooseDataFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.showsHiddenFiles = true
-        panel.directoryURL = URL(fileURLWithPath: dataFolder.path)
-        panel.prompt = "Choose"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        let path = Self.tildePath(url.path)
-        update { $0.dataFolderPath = path }
+        let place = DataFolderMonitor.place(in: url.path)
+        if DataFolder(path: place).check().isReady { switchLibrary(to: place); return }
+        update { $0.dataFolderPath = Self.tildePath(place) }
     }
 
     func initializeDataFolder() {
@@ -1475,7 +1475,11 @@ final class AppModel: ObservableObject {
             look.showList.toggle()
             return true
         }
-        // Mail look: the look picker, the first-download card, a missing data folder (MailSetup.swift).
+        // The library isn't there: look again, or open another one. (In Settings the keys are Settings'.)
+        if isPaused, !inText, !flags.contains(.command), !showHelp, look.look != nil {
+            if case .settings = screen {} else if isReturn { dataFolder.recheck(); return true } else if chars == "o" { openLibrary(); return true }
+        }
+        // Mail look: the look picker, the first-download card (MailSetup.swift).
         if let r = mailEarlyKeys(chars: chars, keyCode: event.keyCode, flags: flags, isEscape: isEscape, isReturn: isReturn,
                                  inText: inText) { return r }
         // ⌘K: the command list (Mail look), when no dialog is open.
@@ -2336,6 +2340,9 @@ final class AppModel: ObservableObject {
             case "a": toggleAutomaticUpdates()
             case "l": LoginItem.shared.toggle()
             case "e": LogExport.shared.ask(self)
+            case "o": openLibrary()
+            case "n": newLibrary()
+            case "b": backUpLibrary()
             case "i":
                 if generalRow == .dataFolder, case .unavailable(_, let p) = dataFolder.state, p.canInitialize {
                     initializeDataFolder()
@@ -2343,7 +2350,7 @@ final class AppModel: ObservableObject {
             default:
                 if isReturn {
                     switch generalRow {
-                    case .dataFolder: chooseDataFolder()
+                    case .dataFolder: openLibrary()
                     case .replyWindow: cycleReplyWindow()
                     case .openAtLogin: LoginItem.shared.toggle()
                     case .logs: LogExport.shared.ask(self)

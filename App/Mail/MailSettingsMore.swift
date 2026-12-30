@@ -113,7 +113,7 @@ struct MSIntegrationsPane: View {
                 HStack(spacing: 6) {
                     Chip(text: "Installed", fg: MS.ok, bg: MS.okBg, icon: "checkmark")
                     if via == nil {
-                        MButton("Remove", kind: .ghost, help: "Removes the link; the skill stays in the data folder") {
+                        MButton("Remove", kind: .ghost, help: "Removes the link; the skill stays in your library") {
                             run {
                                 AgentSkillInstall.uninstall(t, df)
                                 mail.notice = "Gmail skill link removed for \(t.title)"
@@ -130,7 +130,7 @@ struct MSIntegrationsPane: View {
         switch s {
         case .noAgent: return "\(AppModel.tildePath(t.dir)) does not exist"
         case .notInstalled: return AppModel.tildePath(t.link)
-        case .installed(let via): return AppModel.tildePath(t.link) + (via.map { " · through \($0)'s link" } ?? " → the data folder's copy")
+        case .installed(let via): return AppModel.tildePath(t.link) + (via.map { " · through \($0)'s link" } ?? " → your library's copy")
         case .other(let path): return "\(AppModel.tildePath(t.link)) is \(path) · installing moves it aside"
         }
     }
@@ -192,7 +192,7 @@ struct MSSignaturesPane: View {
                     editor
                 }
                 .frame(height: 300)
-                SGroup("Use", note: "For \(a.email) · stored with the account in the data folder.") {
+                SGroup("Use", note: "For \(a.email) · stored with the account in your library.") {
                     SRow("Add to new emails, replies and forwards",
                          sub: "Starts each draft with the default signature · drafts by agents never get it; they sign themselves") {
                         MSSwitch(model.signatures.insertInNewDrafts, label: "Insert in new drafts") { on in

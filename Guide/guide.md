@@ -16,13 +16,13 @@ Everything MOSS Mail needs is inside the app. It does not change your own tmux, 
 
 ## Set up
 
-### Look and data folder
+### Look and library
 
 Pick how MOSS Mail looks. **Mail** is a normal Mac mail app with buttons and menus. **Terminal** is dense and driven by the keyboard. Both do the same things, and you can switch any time.
 
 ![The first step: pick a look](images/setup-look.png)
 
-Your mail is kept in a folder on this Mac, `~/MossEmail`. Leave it there unless you want it somewhere else, for example on a bigger disk. **Change…** picks another place.
+Your *library* is one folder on this Mac, `~/MossEmail`, with your mail, drafts, settings and sign-in. Leave it there unless you want it somewhere else, for example on a bigger disk. **Change…** picks another place, or opens a library you already have.
 
 ### Google client
 
@@ -51,7 +51,7 @@ The client works only for the Gmail account that made it, so nobody else can use
 
 ### Sign in
 
-Your browser opens Google's sign-in page. Pick your account and allow MOSS Mail to read, label and send your mail. The sign-in is stored in your data folder and only your Mac user can read it.
+Your browser opens Google's sign-in page. Pick your account and allow MOSS Mail to read, label and send your mail. The sign-in is stored in your library and only your Mac user can read it.
 
 With personal Gmail, use the account that made the client. Google calls the app `personal-mode-app` on that page: tick **Select all**, then **Continue**.
 
@@ -177,13 +177,36 @@ Settings → General shows your version, has the switch for automatic updates, a
 
 **No new mail?** The top bar shows when MOSS Mail last heard from Gmail, and `⌘R` checks at once. If a sign-in ran out, the app says so and opens the sign-in again.
 
-**The data folder is missing?** If it is on an external disk, plug the disk in. MOSS Mail waits and never writes your mail anywhere else.
+**Your library is missing?** If it is on an external disk, plug the disk in. MOSS Mail waits and never writes your mail anywhere else.
 
 **Something is wrong?** Settings → General → **Export Logs…** (`e`) puts the logs of the last week into a zip file in a folder you choose. Send that file to the person who gave you MOSS Mail. The logs hold no mail text, no subjects, no addresses of other people and no sign-ins.
 
+## Libraries and backups
+
+Everything MOSS Mail keeps is in your *library*: one folder with your mail, drafts, follow-ups, agent sessions, settings and Gmail sign-in. You can have more than one, as in Apple Music. One is open at a time, and each has its own sign-in and settings.
+
+- **Open another library**: File → **Open Library…** or **Open Recent**. MOSS Mail restarts with it. Agents still working stop first; MOSS Mail asks you before that.
+- **Start with an empty one**: File → **New Library…**. The library you use now stays as it is.
+- **Choose at the start**: hold `⌥` while MOSS Mail opens.
+- **Move it**: quit MOSS Mail, move the folder in the Finder, then hold `⌥` while MOSS Mail opens and choose it.
+
+### Back up
+
+File → **Back Up Library…** copies the library to a new folder and compares every file with its original. You can't use MOSS Mail while it copies. Copying the folder yourself works too, if you quit MOSS Mail first.
+
+> A backup has your Gmail sign-in in it. Keep it as safe as a password.
+
+### Go back to a backup
+
+File → **Open Library…** and pick the backup. MOSS Mail then works in that folder and gets the newer mail from Gmail. If you want to keep the backup unchanged, copy it in the Finder first and open the copy.
+
+Drafts you sent after the backup are recognized and taken off the drafts, so you don't send them twice. Follow-up dates, summaries and notes are as they were on the day of the backup.
+
+Don't keep the library you work in inside iCloud Drive, Dropbox or a similar folder: they change files while MOSS Mail uses them.
+
 ## Your data
 
-- Your mail, drafts and notes are in the data folder on this Mac. Nothing goes to a server of ours: there is none.
+- Your mail, drafts and notes are in your library on this Mac. Nothing goes to a server of ours: there is none.
 - MOSS Mail talks to Google. The agents you use talk to their own services, as they do without MOSS Mail.
 - **Signing out** asks whether to keep the mail on this Mac or delete it. Either way nothing changes in Gmail.
 - To remove MOSS Mail: sign out and delete the mail, then drag the app from Applications to the Trash.

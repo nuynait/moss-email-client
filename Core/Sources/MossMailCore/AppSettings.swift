@@ -1,7 +1,8 @@
 import Foundation
 
-/// Settings that are not mail. They live in the app's preferences on the Mac's own disk (DESIGN.md §4), so the
-/// app and the CLI can start, and explain a missing data folder, while it is away.
+/// The settings, read from the app's preferences on the Mac's own disk, so the app and the CLI can start, and explain a
+/// missing library, while its disk is away. All but the library's place belong to the library, which keeps them in its
+/// `settings.json` (LibrarySettings, DESIGN.md §44).
 public struct AppSettings: Equatable, Sendable {
     /// The app's preferences domain; the CLI reads the same one.
     public static let domain = "com.bite.moss.email"
@@ -84,6 +85,9 @@ public struct AppSettings: Equatable, Sendable {
         if Bundle.main.bundleIdentifier != domain, UserDefaults.standard.bool(forKey: "previewOnly") { return .standard }
         return Bundle.main.bundleIdentifier == domain ? .standard : UserDefaults(suiteName: domain)
     }
+
+    /// Which library is open. The app does this only while nothing is loaded: at launch, or as it quits.
+    public static func setDataFolder(_ path: String) { store?.set(path, forKey: Key.dataFolderPath) }
 
     /// Just this one, for views that only show or hide the Vim button and hint.
     public static var vimEditingOn: Bool { store?.bool(forKey: Key.vimEditing) ?? false }

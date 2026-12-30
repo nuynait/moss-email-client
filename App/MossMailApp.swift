@@ -21,6 +21,18 @@ struct MossMailApp: App {
             CommandGroup(after: .appInfo) {
                 if Updates.shared.available { Button("Check for Updates…") { delegate.model.updateFromMenu() } }
             }
+            CommandGroup(replacing: .newItem) {
+                Button("New Library…") { delegate.model.newLibrary() }
+                Button("Open Library…") { delegate.model.openLibrary() }
+                Menu("Open Recent") {
+                    let others = delegate.model.otherLibraries
+                    if others.isEmpty { Text("No Other Libraries") }
+                    ForEach(others, id: \.self) { path in Button(path) { delegate.model.openRecentLibrary(path) } }
+                }
+                Button("Show Library in Finder") { delegate.model.showLibrary() }
+                Divider()
+                Button("Back Up Library…") { delegate.model.backUpLibrary() }
+            }
             CommandGroup(replacing: .help) {
                 Button("MOSS Mail Guide") { GuideWindow.open(delegate.model) }
                 Button("What's New") { GuideWindow.openWhatsNew(delegate.model) }
@@ -39,6 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // One copy works on the mail at a time. A copy that can move to Applications asks that first.
         if !MoveToApplications.applies, OtherCopy.show() { exit(0) }
         SettingsCarryOver.runAtLaunch()
+        if !MoveToApplications.applies, !LibraryPanels.chooseAtLaunch() { exit(0) }
+        LibraryKeeper.shared.start()
         LogExport.started()
         return AppModel()
     }()
@@ -156,7 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// is removed instead of staying as an empty draft.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Text typed to an agent and not sent goes with its session: asked in the window, then the quit runs again.
-        if !quitAgreed, AgentFocus.unsent() != nil {
+        if !quitAgreed, model.nextLibrary == nil, AgentFocus.unsent() != nil {
             model.leavingPane { [weak self] in
                 self?.quitAgreed = true
                 DispatchQueue.main.async { NSApp.terminate(nil) }
@@ -195,7 +209,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 extension AppDelegate {
     /// Agents that aren't working stop with the app; the others finish in the background (DESIGN.md §43.3).
     func applicationWillTerminate(_ notification: Notification) {
-        model.mail.sessions.stopIdleForQuit()
+        if model.nextLibrary != nil { model.openNextLibrary() } else {
+            model.mail.sessions.stopIdleForQuit()
+            LibraryKeeper.shared.save()
+        }
         LogExport.ended()
     }
 }

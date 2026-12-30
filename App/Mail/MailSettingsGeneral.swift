@@ -38,16 +38,22 @@ struct MSGeneralPane: View {
                     MSSwitch(isOn: $look.dimInactiveSide, label: "Fade the side without the keys")
                 }
             }
-            SGroup("Data folder", note: "Mail, drafts and agent sessions live here. The app pauses while the folder is away and carries on when it is back.") {
+            SGroup("Library", note: "One folder with your mail, drafts, follow-ups, agent sessions, settings and sign-in. MOSS Mail pauses while it is away and carries on when it is back.") {
                 SBlock {
                     VStack(alignment: .leading, spacing: 9) {
                         HStack(spacing: 8) {
                             MSPathBox(path: AppModel.tildePath(folder.path))
-                            MButton("Show in Finder") { revealInFinder(folder.path) }
+                            MButton("Show in Finder") { model.showLibrary() }
                                 .disabled(!folder.state.isReady)
-                            MButton("Change…") { model.chooseDataFolder() }
                         }
                         dataFolderStatus
+                        HStack(spacing: 8) {
+                            MButton("Open Library…", icon: "folder", help: "Another library, or a backup. MOSS Mail restarts with it (o)", key: "o") { model.openLibrary() }
+                            MButton("New Library…", icon: "folder.badge.plus", help: "An empty one with its own sign-in and settings (n)", key: "n") { model.newLibrary() }
+                            MButton("Back Up Library…", icon: "externaldrive.badge.timemachine", help: "A checked copy of everything in it (b)", key: "b") { model.backUpLibrary() }
+                                .disabled(!folder.state.isReady)
+                        }
+                        .padding(.top, 3)
                     }
                 }
             }

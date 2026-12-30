@@ -761,7 +761,7 @@ struct DeleteDraftOverlay: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text("DELETE THIS DRAFT?").font(Theme.mono(15, .semibold)).foregroundStyle(Theme.red).kerning(1)
                 Text(subject.isEmpty ? "(no subject)" : subject).font(Theme.mono(14)).foregroundStyle(Theme.bright)
-                Text("The draft folder is removed from the data folder; agents reading mossmail see draft.deleted.")
+                Text("The draft folder is removed from your library; agents reading mossmail see draft.deleted.")
                     .font(Theme.mono(13)).foregroundStyle(Theme.dim)
                 HStack(spacing: 14) {
                     KeyHint("↩", label: "delete")

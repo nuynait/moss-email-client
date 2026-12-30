@@ -501,7 +501,7 @@ struct MailDeleteDraft: View {
                 }
             }
             .padding(.bottom, 12)
-            Text("The draft and its versions are removed from the data folder. Agent sessions are told it was deleted.")
+            Text("The draft and its versions are removed from your library. Agent sessions are told it was deleted.")
                 .font(MS.body).foregroundStyle(MS.muted).fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 18)
             HStack(spacing: 8) {

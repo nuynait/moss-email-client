@@ -57,7 +57,7 @@ struct ShellView: View {
         } else {
             switch mail.accountState {
             case .unknown:
-                CenteredPanel { HStack(spacing: 8) { Spinner(); Text("opening the data folder…").foregroundStyle(Theme.dim) } }
+                CenteredPanel { HStack(spacing: 8) { Spinner(); Text("opening your library…").foregroundStyle(Theme.dim) } }
             case .signedOut, .failed: LoginView(setup: mail.clientSetup, sessions: mail.sessions)
             case .storageFailed(let why, let inaccessible): StorageFailedView(why: why, inaccessible: inaccessible, path: folder.path)
             case .signingIn: SignInView()
@@ -189,7 +189,7 @@ struct TopBar: View {
                 Text("│").foregroundStyle(Theme.separator)
                 Text("first sync waits for ↩").foregroundStyle(Theme.amber)
             case .storageFailed(_, let inaccessible):
-                Text(inaccessible ? "data folder not accessible" : "index failed").foregroundStyle(Theme.redSoft)
+                Text(inaccessible ? "library not accessible" : "index failed").foregroundStyle(Theme.redSoft)
                 Text("│").foregroundStyle(Theme.separator)
                 Text("sync stopped").foregroundStyle(Theme.redSoft)
             default:
@@ -354,6 +354,8 @@ struct BottomBar: View {
             }
             KeyHint("esc", label: "close")
         } else if model.isPaused {
+            KeyHint("↩", label: "check again")
+            KeyHint("o", label: "open another library")
             KeyHint("⌘,", label: "settings")
             KeyHint("⌘Q", label: "quit")
         } else {

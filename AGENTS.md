@@ -52,8 +52,8 @@ The mainline is `master`. Use Conventional Commits (`feat:`, `fix:`, `docs:`,
 
 - Swift + SwiftUI, AppKit where SwiftUI falls short (key handling, the
   terminal view, window chrome). macOS only.
-- Gmail REST API with OAuth 2.0 (loopback redirect + PKCE). Tokens live in the
-  macOS Keychain, never in the data folder, never in git.
+- Gmail REST API with OAuth 2.0 (loopback redirect + PKCE). Tokens live in
+  the data folder (`accounts/<id>/auth`, readable only by the Mac user), never in git.
 - Vim editing (off by default) and agent sessions (`claude`, `codex`, `agy`)
   use the app's own Neovim and tmux, never the person's (DESIGN.md §43.2–43.4).
   `scripts/vendor.sh` builds or downloads them once into `build/vendor` (pinned
@@ -67,11 +67,13 @@ The mainline is `master`. Use Conventional Commits (`feat:`, `fix:`, `docs:`,
 1. **A data folder that has been ready is never recreated or repaired.** The
    data folder is any folder (default `~/MossEmail`); its marker file decides.
    If the folder or its marker is missing (for example its disk is unplugged),
-   show the "Data folder not found" state, stop every read and write, and wait
+   show the "library isn't available" state, stop every read and write, and wait
    until it comes back. No fallback folder, no cache elsewhere. A folder is
-   made only when the first setup step is left on a Mac that never had one
-   or by the explicit Initialize action (Settings, `mossmail init`). See
-   DESIGN.md §4 and §24.
+   made only when the first setup step is left on a Mac that never had one,
+   by File → New Library…, or by the explicit Initialize action (Settings,
+   `mossmail init`). See DESIGN.md §4, §24 and §44. On screen the data folder
+   is called the **library**. A new setting is added to `LibrarySettings.names`,
+   so it is kept in the library, unless it is about the Mac.
 2. **Nothing is sent without the user.** Only the app's own Send action sends
    mail. Agents and the CLI write drafts; they never send.
 3. **One open message at a time** in the thread view, oldest at the top,
