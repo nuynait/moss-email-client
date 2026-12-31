@@ -417,9 +417,9 @@ struct MailWorkspace: View {
         case .draft(let id, _, _): return (.draft(id), true)
         default:
             if let g = model.groupView { return (.topic(g.gid), true) }
-            if side, model.link == nil, let id = mail.selectedId {
+            if side, let id = mail.selectedId {
                 if ThreadGroup.isGroupId(id) { return (.topic(id), false) }
-                if mail.filteredRow(id) != nil { return (.remote(id), false) }
+                if model.link != nil ? model.linkIsFar(id) : mail.filteredRow(id) != nil { return (.remote(id), false) }
                 if model.peekVM?.threadId == id { return (.thread(id), false) }
                 // While the selected thread is read (a few hundredths of a second) the one shown stays: no flash of
                 // the at-a-glance pane, and one rebuild of this side per move instead of two.
@@ -477,10 +477,11 @@ struct MailWorkspace: View {
     /// A click in the faded thread or topic moves the keys there, after the click's own button (Reply, Status…)
     /// has run; a button that went somewhere else (a draft) wins.
     private func focusDetail() {
-        guard let id = mail.selectedId, mail.filteredRow(id) == nil else { return }
+        guard let id = mail.selectedId, model.link != nil ? !model.linkIsFar(id) : mail.filteredRow(id) == nil else { return }
+        let linking = model.link
         DispatchQueue.main.async {
-            guard case .tab = model.screen, model.groupView == nil, model.link == nil, mail.selectedId == id else { return }
-            model.openThread(id)
+            guard case .tab = model.screen, model.groupView == nil, model.link == linking, mail.selectedId == id else { return }
+            if linking != nil { model.lookInside(id) } else { model.openThread(id) }
         }
     }
 
@@ -510,7 +511,8 @@ struct MailWorkspace: View {
             MailTopicPane(state: model.groupView.flatMap { $0.gid == gid ? $0 : nil } ?? GroupViewState(gid: gid))
                 .id(gid).transition(.opacity)
         case .remote(let id):
-            if let row = mail.filteredRow(id) { MailRemotePane(row: row, filtered: mail.filtered).id(id).transition(.opacity) }
+            if model.link != nil { MailLinkRemotePane(results: model.linkResults, id: id).id(id).transition(.opacity) }
+            else if let row = mail.filteredRow(id) { MailRemotePane(row: row, filtered: mail.filtered).id(id).transition(.opacity) }
         case .preview:
             MailPreviewPane()
         }

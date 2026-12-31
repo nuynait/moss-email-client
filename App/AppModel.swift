@@ -76,8 +76,7 @@ final class AppModel: ObservableObject {
         didSet {
             guard screen != oldValue else { return }
             AppLog.info("screen", screen.logName)
-            // An email opened from the results is closed: the search is as it was.
-            if case .tab(8) = screen, find.behind != nil { find.comeBack(results.current?.query ?? "") }
+            searchIsBack()
         }
     }
     @Published var showHelp = false
@@ -292,7 +291,7 @@ final class AppModel: ObservableObject {
     /// `l`: marking related topics (DESIGN.md §31).
     @Published var link: LinkMode?
     /// `o` on a parent topic: its subtopic list, over the tab it was opened from.
-    @Published var groupView: GroupViewState?
+    @Published var groupView: GroupViewState? { didSet { if groupView == nil, oldValue != nil { searchIsBack() } } }
     /// Vim is open on a draft (⌘E): it has every key and the rest of the window waits until `:wq` / `:q!`.
     @Published var vimEditing = false
     /// The cursor is in the draft's text (the bottom bar then shows esc, else `i` to go back to it).
@@ -316,6 +315,13 @@ final class AppModel: ObservableObject {
     var findTopic: String?
     /// The words the results on screen are for.
     var findTyped: String?
+    /// All mail while linking (LinkFind.swift).
+    private(set) lazy var linkResults: MailResults = {
+        let r = MailResults { [weak self] in self.map { [$0] } ?? [] }
+        r.objectWillChange.sink { [weak self] _ in self?.queueLink() }.store(in: &forwards)
+        return r
+    }()
+    var linkQueued = false
     /// The Search tab.
     var results: MailResults { hub.globalOpen ? hub.global : ownResults }
     private(set) lazy var ownResults: MailResults = {
@@ -413,6 +419,7 @@ final class AppModel: ObservableObject {
         }
         mail.sessions.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &forwards)
         mail.openDraft = { [weak self] in self?.compose?.record.draftId }
+        mail.holdsCursor = { [weak self] id in self?.linkHolds(id) ?? false }
         mail.onDraftsSettled = { [weak self] in self?.reloadDrafts() }
         // The Mail look's thread beside the list follows the selection, the screen and new mail.
         // Marked as loading in the same moment the selection moves, so the right side never draws the new row
@@ -665,7 +672,7 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
                 guard let self else { return }
                 self.startLink(first)
-                for id in ids.dropFirst() { self.link?.checked.insert(id) }
+                for id in ids.dropFirst() { self.link?.set(id, true) }
                 self.mail.selectedId = ids.last
                 if d.bool(forKey: "testLinkFinish") {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.finishLink() }
@@ -880,6 +887,7 @@ final class AppModel: ObservableObject {
         if vimEditing { return ("VIM", Theme.green) }
         if case .draft = screen { return ("DRAFT", Theme.amber) }
         if send.isHolding { return ("SENDING", Theme.amber) }
+        if link != nil, case .tab(let n) = screen, Self.mailbox(forTab: n) != nil, groupView == nil { return ("LINKING", Theme.blue) }
         if case .thread = screen { return ("THREAD", Theme.amber) }
         if case .tab(let n) = screen {
             if n == 8 { return ("SEARCH", Theme.amber) }
@@ -1065,12 +1073,12 @@ final class AppModel: ObservableObject {
     /// list showing; nil otherwise (a linked topic's row shows its topic instead).
     var peekWanted: String? {
         guard look.isMail, look.showList, case .tab(let n) = screen, AppModel.mailbox(forTab: n) != nil,
-              link == nil, groupView == nil, let id = mail.selectedId, !ThreadGroup.isGroupId(id), mail.filteredRow(id) == nil else { return nil }
+              groupView == nil, let id = mail.selectedId, !ThreadGroup.isGroupId(id), mail.filteredRow(id) == nil, !linkIsFar(id) else { return nil }
         return id
     }
 
     /// One update per turn of the run loop, after the published values have changed.
-    private func queuePeek() {
+    func queuePeek() {
         guard !peekQueued else { return }
         peekQueued = true
         DispatchQueue.main.async { [weak self] in
@@ -1606,6 +1614,9 @@ final class AppModel: ObservableObject {
             return true
         }
 
+        // A held ↩ does one thing: it doesn't go on to open what the first press found, linked or selected.
+        if isReturn, event.isARepeat, !inText, !inEditor { return true }
+
         // ⌃⌘S: the topic list beside the thread (Mail look).
         if flags == [.control, .command], chars.lowercased() == "s", look.isMail {
             look.showList.toggle()
@@ -2019,7 +2030,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func selectEdge(last: Bool) {
+    func selectEdge(last: Bool) {
         guard case .tab(let n) = screen else { return }
         if groupView != nil { groupView?.row = last ? max(0, (groupView.map { groups.children($0.gid).count } ?? 1) - 1) : 0; return }
         if link != nil { let items = linkItems(); mail.selectedId = last ? items.last?.id : items.first?.id; return }
@@ -2056,7 +2067,7 @@ final class AppModel: ObservableObject {
         }
         if case .thread = screen { closeThread(); return true }
         if let g = groupView, case .tab = screen { groupView = nil; mail.selectedId = g.gid; return true }
-        if link != nil, case .tab = screen { link = nil; mail.notice = "linking cancelled · nothing changed"; return true }
+        if case .link = findPlace { cancelLink(); return true }
         if case .tab(8) = screen {
             if find.back != nil { backFromMail() } else { goTab(lastListTab) }
             return true
@@ -2214,10 +2225,10 @@ final class AppModel: ObservableObject {
         let ids = markedInOrder
         guard threads(of: ids).count >= 2 else { mail.notice = "mark two or more threads with x to link them"; return }
         if let gid = ids.first(where: ThreadGroup.isGroupId) {
-            let kids = Set(groups.group(gid)?.threadIds ?? [])
-            link = LinkMode(anchor: gid, editing: gid, checked: kids.union(ids.filter { $0 != gid }))
+            let kids = groups.group(gid)?.threadIds ?? []
+            link = LinkMode(anchor: gid, editing: gid, checked: kids + ids.filter { $0 != gid && !kids.contains($0) })
         } else {
-            link = LinkMode(anchor: ids[0], editing: nil, checked: Set(ids.dropFirst()))
+            link = LinkMode(anchor: ids[0], editing: nil, checked: Array(ids.dropFirst()))
         }
         mail.marked = []
         finishLink()
@@ -2368,6 +2379,7 @@ final class AppModel: ObservableObject {
         case ("o", true): vm.collapse()
         case ("e", false): archiveTracked(vm.threadId); closeThread()
         case ("l", true): toggleTracked(vm.threadId); refreshThreadSoon(vm)
+        case ("l", false) where link != nil: toggleLinkInside(vm.threadId)
         case ("t", false): openStatusPicker(vm.threadId)
         case ("d", false): openDeferPicker(vm.threadId)
         case ("s", true): summarizeMessage(vm)

@@ -131,6 +131,7 @@ struct ThreadView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if model.link != nil { TerminalLinkInside(id: vm.threadId) }
             ThreadTitle(vm: vm, find: vm.find)
             ThreadBriefing(vm: vm, find: vm.find)
             HStack(spacing: 0) {

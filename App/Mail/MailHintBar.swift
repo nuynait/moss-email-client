@@ -167,6 +167,10 @@ enum MailHints {
                 return MailHintSet(hints: [H("⌘J", "Type to the agent"), H("j k", "Messages"), H("r", "Reply"), H("⇧R", "Reply all"),
                                            H("e", "Archive"), H("o", "Open · close"), H("t", "Status"), .esc("Close the pane")])
             }
+            if let l = m.link, let id = m.threadVM?.threadId {
+                return MailHintSet(chip: "Linking", hints: [H("l", l.checked.contains(id) ? "Uncheck" : "Check"), H("j k", "Messages"), H("o", "Open · close"),
+                                                            H("v", "Whole message"), H("⌘F /", "Search"), .esc("Back to linking")])
+            }
             return MailHintSet(hints: [H("j k", "Messages"), H("r", "Reply"), H("⇧R", "Reply all"), H("⇧F", "Forward"), H("e", "Archive"),
                                        H("⌘J", "Agent"), H("o", "Open · close"), H("t", "Status"), H("d", "Defer"), H("L", "Track"),
                                        H("v", "Whole message"), H("⇧S", "Summarize"), .esc(m.threadBack)])
@@ -194,11 +198,21 @@ enum MailHints {
         case .tab(4):
             return MailHintSet(hints: [H("j k", "Move"), H("↩", "Open"), H("⌘↩", "Send"), H("⌘⌫", "Delete"), H("c", "New email")])
         case .tab(let n):
-            if let l = m.link {
-                return MailHintSet(chip: "Linking", hints: [H("j k", "Move"), H("l", "Check"), H("↩", l.editing == nil ? "Link checked" : "Save links"),
-                                                            H("o", "Look inside"), H("/", "Search"), .esc("Cancel")])
+            if let l = m.link, m.groupView == nil {
+                var hints = [H("j k", "Move"), H("l", "Check")]
+                if l.waiting { hints.append(H("esc", m.linkInMail ? "Back to the list" : "Cancel")); return MailHintSet(chip: "Linking after the download", hints: hints) }
+                hints += [H("↩", m.linkHint), H("o", "Look inside")]
+                if m.linkInMail {
+                    if m.linkResults.current?.place == .mac { hints.append(H("⇧↩", "Search Gmail")) }
+                    return MailHintSet(chip: "Linking", hints: hints + [H("⌘F /", "Change the words"), .esc("Back to the list")])
+                }
+                return MailHintSet(chip: "Linking", hints: hints + [H("⌘F /", "Search"), H("1–9", "Other tabs"), .esc("Cancel")])
             }
             if m.groupView != nil {
+                if let l = m.link {
+                    return MailHintSet(chip: "Linking", hints: [H("j k", "Move"), H("↩", "Open"), H("l", l.checked.contains(m.groupView?.gid ?? "") ? "Uncheck" : "Check"),
+                                                                .esc("Back to linking")])
+                }
                 return MailHintSet(hints: [H("j k", "Move"), H("↩", "Open"), H("e", "Archive"), H("L", "Track"), H("t", "Status"),
                                            H("d", "Defer"), H("l", "Edit links"), H("⇧S", "Rewrite title"), .esc("Back")])
             }
@@ -238,14 +252,15 @@ enum MailHints {
         if f.mode == .mail {
             guard f.focused else { return nil }
             var hints = [H("↩", "Search this Mac"), H("⇧↩", "Search Gmail")]
-            if m.findSwitches { hints.append(H("tab", f.back.map { "Back to \(backName($0)), this page" } ?? "Search in these results")) }
-            return MailHintSet(hints: hints + [.esc("Back")], right: .cmd)
+            if m.linkInMail { hints.append(H("tab", "Back to \(m.findPlaceName(true)), this page")) }
+            else if m.findSwitches { hints.append(H("tab", f.back.map { "Back to \(backName($0)), this page" } ?? "Search in these results")) }
+            return MailHintSet(chip: m.linkInMail ? "Linking" : nil, hints: hints + [.esc("Back")], right: .cmd)
         }
         if f.focused { return MailHintSet(hints: [H("↩", "Go to the match"), H("tab", "Search all mail"), .esc("Close the search")], right: .cmd) }
         guard f.entered, !(m.draftTextFocused || inText) else { return nil }
         var hints = [H("n", "Next match"), H("N", "Previous")]
         switch m.screen {
-        case .thread: hints += [H("j k", "Messages"), H("r", "Reply"), H("⌘F /", "Change the words"), .esc(f.home == .thread ? "Close the search" : m.threadBack)]
+        case .thread: hints += [H("j k", "Messages"), m.link != nil ? H("l", "Check") : H("r", "Reply"), H("⌘F /", "Change the words"), .esc(f.home == .thread ? "Close the search" : m.threadBack)]
         case .draft: hints += [H("i", "Write at the match"), H("⌘F /", "Change the words"), .esc(m.findIsInside ? "Back to the list" : "Close the search")]
         default:
             if m.link != nil {
@@ -541,6 +556,8 @@ struct MailHintBar: View {
                 MailHintSearchReader(find: model.find, results: model.results)
             } else if case .tab(6) = model.screen, model.mail.filtered.on {
                 MailHintFilteredReader(selection: model.mail.selection)
+            } else if model.link != nil {
+                MailHintLinkReader(find: model.find, results: model.linkResults)
             } else {
                 MailHintFindReader(find: model.find)
             }
@@ -573,6 +590,17 @@ private struct MailHintSearchReader: View {
 
     var body: some View {
         MailHintRow(set: MailHints.make(model, state: state, searchRunning: results.current?.running == true))
+    }
+}
+
+private struct MailHintLinkReader: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var state = MailHintState.shared
+    @ObservedObject var find: PageFind
+    @ObservedObject var results: MailResults
+
+    var body: some View {
+        MailHintRow(set: MailHints.make(model, state: state, searchRunning: model.linkInMail && results.current?.running == true))
     }
 }
 

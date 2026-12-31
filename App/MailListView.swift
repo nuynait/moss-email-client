@@ -23,9 +23,10 @@ struct MailListView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if let l = model.link { TerminalLinkCard(link: l) }
             columnHeader
             if model.link != nil {
-                LinkList()
+                LinkList(results: model.linkResults)
             } else if mail.visibleRows.isEmpty {
                 emptyState
             } else {
@@ -73,8 +74,8 @@ struct MailListView: View {
             if model.currentTab == 9 && model.link == nil {
                 FinishedSwitch()
             }
-            if let l = model.link {
-                LinkBanner(link: l)
+            if model.link != nil {
+                Text("linking · nothing changes until ↩").font(Theme.mono(13)).foregroundStyle(Theme.dimmer)
             } else {
                 Text(summaryLine).font(Theme.mono(13)).foregroundStyle(Theme.dimmer)
                 if mail.progress.phase == .priority || mail.progress.phase == .backfill {
@@ -83,11 +84,13 @@ struct MailListView: View {
             }
             Spacer()
             HStack(spacing: 6) {
-                Text("M").font(Theme.mono(13, .semibold)).foregroundStyle(Theme.amber)
-                Text("tracked ·").font(Theme.mono(13)).foregroundStyle(Theme.dim)
-                KeyHint("L", label: "toggle")
+                if model.link == nil {
+                    Text("M").font(Theme.mono(13, .semibold)).foregroundStyle(Theme.amber)
+                    Text("tracked ·").font(Theme.mono(13)).foregroundStyle(Theme.dim)
+                    KeyHint("L", label: "toggle")
+                }
                 if model.currentTab == 6 { FilteredHint(filters: mail.filters, filtered: mail.filtered) }
-                Text("│").foregroundStyle(Theme.separator)
+                if model.link == nil { Text("│").foregroundStyle(Theme.separator) }
                 KeyHint("/", label: "search")
             }
         }
@@ -198,7 +201,7 @@ struct ThreadRowView: View {
     var session: SessionBadge?
     /// A parent topic (DESIGN.md §31): how many threads it holds.
     var groupCount: Int?
-    /// Link mode: the topic linking from, or a box.
+    /// Link mode: a box.
     var linkMark: LinkMark?
     /// Link mode: a thread listed under the group being edited.
     var child = false
@@ -206,8 +209,11 @@ struct ThreadRowView: View {
     var marked = false
     /// The search on this page.
     var find: RowFind?
+    /// Linking: only in Gmail; and where a result is.
+    var far: LinkItem.Far?
+    var place: String?
 
-    enum LinkMark { case anchor, checked, unchecked }
+    enum LinkMark { case checked, unchecked }
 
     /// Longest name the FROM column shows before cutting with `…`, so a gap always stays before the subject.
     static let fromLimit = 22
@@ -222,7 +228,6 @@ struct ThreadRowView: View {
             HStack(spacing: 0) {
                 Text(selected ? "›" : " ").foregroundStyle(Theme.amber)
                 switch linkMark {
-                case .anchor: Text("◆").foregroundStyle(Theme.blue)
                 case .checked: Text("▣").foregroundStyle(Theme.amber)
                 case .unchecked: Text("□").foregroundStyle(Theme.dim)
                 case nil: if writing { Spinner() } else { Text(tracked ? "M" : " ").foregroundStyle(Theme.amber) }
@@ -241,7 +246,7 @@ struct ThreadRowView: View {
                 if let groupCount {
                     Text("◆ \(groupCount) topics").font(Theme.mono(12.5, .semibold)).foregroundStyle(Theme.blue)
                 } else {
-                    Text(row.messageCount == 1 ? "1 message" : "\(row.messageCount) messages")
+                    Text(far != nil && row.messageCount == 0 ? "—" : row.messageCount == 1 ? "1 message" : "\(row.messageCount) messages")
                         .font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
                 }
             }
@@ -269,13 +274,22 @@ struct ThreadRowView: View {
                     Text("◆ " + session.agent).foregroundStyle(session.busy ? Theme.amber : Theme.dim)
                     Text(session.state).font(Theme.mono(12.5))
                         .foregroundStyle(session.busy ? Theme.amberLight : (session.state == "ready" ? Theme.dimmer : Theme.faint))
-                }
+                } else if let place { Text(place).foregroundStyle(Theme.dim) }
             }
             .font(Theme.mono(13))
             .padding(.leading, 14)
             .frame(width: ListColumns.session, alignment: .leading)
             VStack(alignment: .leading, spacing: 6) {
-                if row.origin == .filtered {
+                if let far {
+                    switch far {
+                    case .there: StateTag(text: "ONLY IN GMAIL", fg: Theme.blue, bg: Color(hex: 0x151C26), border: nil)
+                    case .coming: HStack(spacing: 8) { Spinner(); StateTag(text: "DOWNLOADING", fg: Theme.amber, bg: Color(hex: 0x2A2112), border: nil) }
+                    case .failed(let why):
+                        StateTag(text: "DOWNLOAD FAILED", fg: Theme.red, bg: Theme.redBanner, border: nil)
+                        Text(why).font(Theme.mono(12.5)).foregroundStyle(Theme.redSoft).lineLimit(1)
+                    case .gone: StateTag(text: "NOT FOUND IN GMAIL", fg: Theme.red, bg: Theme.redBanner, border: nil)
+                    }
+                } else if row.origin == .filtered {
                     FilteredTag(id: row.id, selected: selected)
                 } else if pending {
                     StateTag(text: "WAITING FOR GMAIL", fg: Theme.dim, bg: Theme.panelRaised, border: Theme.separator)
@@ -292,7 +306,7 @@ struct ThreadRowView: View {
             .frame(width: ListColumns.state, alignment: .leading)
         }
         .font(Theme.mono(14))
-        .opacity(linkMark == .anchor ? 0.5 : (row.origin == .filtered && !selected ? 0.72 : 1))
+        .opacity((row.origin == .filtered && !selected ? 0.72 : 1))
         .padding(.horizontal, 20).padding(.vertical, 13)
         .background(marked ? Color(hex: selected ? 0x332712 : 0x241B0C) : (selected ? Theme.panelRaised.opacity(0.55) : Color.clear))
         .overlay(alignment: .leading) {
@@ -332,7 +346,7 @@ struct ThreadRowView: View {
         } else if case .failed(let why) = phase {
             (Text("summary failed · \(why) · ").foregroundStyle(Theme.redSoft) + Text("⇧S retry").foregroundStyle(Theme.dim))
                 .font(Theme.mono(13)).lineLimit(1)
-        } else if groupCount != nil {
+        } else if groupCount != nil, row.snippet.isEmpty {
             Text("an agent writes this topic's title and description · ⇧S if it hasn't started")
                 .font(Theme.mono(13)).foregroundStyle(Theme.faint).lineLimit(1)
         } else {

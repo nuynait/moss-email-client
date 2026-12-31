@@ -376,7 +376,7 @@ final class FilteredMail: ObservableObject {
     func row(_ id: String) -> ThreadRow? { on ? rows.first { $0.id == id } : nil }
 
     /// `↩` on a row that is only in Gmail: the whole thread comes to this Mac and stays, later replies too.
-    func download(_ id: String, then: @escaping () -> Void = {}) {
+    func download(_ id: String, failed: ((String) -> Void)? = nil, then: @escaping () -> Void = {}) {
         guard let engine, downloads[id] != .running else { return }
         downloads[id] = .running
         Task { [weak self] in
@@ -386,9 +386,10 @@ final class FilteredMail: ObservableObject {
                 self.downloads[id] = n > 0 ? nil : .failed("it is no longer in Gmail")
                 if n > 0 { self.rows.removeAll { $0.id == id } }
                 self.mail?.reloadRows()
-                if n > 0 { then() }
+                if n > 0 { then() } else { failed?("it is no longer in Gmail") }
             } catch {
                 self?.downloads[id] = .failed("\(error)")
+                failed?("\(error)")
                 AppLog.error("fetch", "thread \(id) not downloaded: \(error)")
             }
         }

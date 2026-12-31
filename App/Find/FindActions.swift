@@ -27,7 +27,7 @@ extension AppModel {
         case .draft: return compose.map { .draft($0) } ?? .none
         case .tab(8): return .results
         case .tab(4): return .drafts
-        case .tab(let n) where Self.mailbox(forTab: n) != nil: return link != nil ? .link : (groupView != nil ? .topic : .list)
+        case .tab(let n) where Self.mailbox(forTab: n) != nil: return groupView != nil ? .topic : (link != nil ? .link : .list)
         default: return .none
         }
     }
@@ -43,10 +43,9 @@ extension AppModel {
         case .thread: return "this thread"
         case .draft: return "your draft"
         case .topic: return "this topic"
-        case .link: return "this list"
         case .results: return "these results"
         case .none: return "this page"
-        case .list, .drafts: return title ? MailTabs.titles[currentTab - 1] : Self.tabNames[currentTab - 1]
+        case .list, .link, .drafts: return title ? MailTabs.titles[currentTab - 1] : Self.tabNames[currentTab - 1]
         }
     }
 
@@ -80,6 +79,7 @@ extension AppModel {
     func switchFind() {
         guard find.isOpen else { return }
         if find.mode == .page { findInMail(); return }
+        if linkInMail { leaveMailWhileLinking(close: false); return }
         if case .results = findPlace, find.back == nil {
             // Inside the results: other words than the search's, which are in every one of them.
             results.keep()
@@ -98,8 +98,10 @@ extension AppModel {
         find.focus()
     }
 
-    /// The words go to all mail: the Search tab comes up behind the panel, with what is on this Mac.
-    func findInMail() {
+    /// The words go to all mail: the Search tab comes up behind the panel, with what is on this Mac. While linking the results
+    /// come into the link list; `inTab`: not even then.
+    func findInMail(inTab: Bool = false) {
+        if case .link = findPlace, !inTab { findInMailToLink(); return }
         let old = results.kept?.query ?? "", inResults = find.isOpen && find.home == .results
         if case .results = findPlace {
             find.set(.mail, home: .results)
@@ -179,8 +181,16 @@ extension AppModel {
         }
     }
 
+    /// An email or a topic opened from the results is closed: the search is as it was.
+    func searchIsBack() {
+        guard find.behind != nil, case .tab(let n) = screen else { return }
+        if n == 8 { find.comeBack(results.current?.query ?? "") }
+        else if link != nil, groupView == nil { find.comeBack(linkResults.current?.query ?? "") }
+    }
+
     /// `esc` on the results: where the person was before. The search stays in its tab.
     func backFromMail() {
+        if linkInMail { leaveMailWhileLinking(close: true); return }
         let back = find.back
         results.drop()
         find.close()
@@ -190,6 +200,7 @@ extension AppModel {
     /// The panel's ✕.
     func closeFindPanel() {
         guard find.mode == .mail else { closePageFind(); return }
+        if linkInMail { backFromMail(); return }
         results.keep()
         find.hide()
     }
@@ -198,6 +209,7 @@ extension AppModel {
     func leaveFind() {
         let draft = find.back?.compose ?? find.behind?.back?.compose
         results.drop()
+        if link != nil { linkResults.drop() }
         find.close()
         if let draft { Task { await leave(draft); reloadDrafts() } }
     }
@@ -211,7 +223,7 @@ extension AppModel {
             guard !words.isEmpty else { return }
             find.blur()
             findTyped = find.text
-            results.search(words, in: gmail ? .gmail : .mac)
+            panelResults.search(words, in: gmail ? .gmail : .mac)
             return
         }
         guard !words.isEmpty else { closePageFind(); return }
@@ -303,12 +315,13 @@ extension AppModel {
         let typed = find.isOpen && find.mode == .mail ? find.text : nil
         if typed != findTyped {
             findTyped = typed
-            if let typed { results.type(typed) }
+            if let typed { panelResults.type(typed) }
         }
         guard let finder = find.finder else {
             find.list.clear()
             threadVM?.find.clear()
-            peekVM?.find.clear()
+            // Beside results in the link list: the words of the search.
+            if linkInMail, let words = linkResults.current?.finder, let vm = peekVM { vm.find.look(for: words, in: findPage(vm), keep: false) } else { peekVM?.find.clear() }
             compose?.find.clear()
             return
         }
@@ -474,13 +487,13 @@ extension AppModel {
 extension AppModel {
     /// Where `esc` goes from an open email.
     var threadBack: String {
+        if link != nil { return "Back to linking" }
         guard let n = threadVM?.returnTab else { return "Back to the list" }
         return n == 8 ? "Back to the results" : "Back to the list"
     }
 
     /// What `↩` does while linking.
     var linkHint: String {
-        guard let l = link else { return "Link" }
-        return l.editing != nil ? "Save links" : (l.checked.isEmpty ? "Link" : "Link \(l.checked.count + 1) topics")
+        linkTitle { "Link \($0) topics" }
     }
 }

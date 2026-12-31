@@ -21,7 +21,7 @@ struct MailThreadPane: View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 // It stays on top while the messages scroll (they scroll under nothing: the row is outside them).
-                MailThreadActions(vm: vm, draft: draft)
+                Group { if model.link != nil { MailLinkActions(id: vm.threadId) } else { MailThreadActions(vm: vm, draft: draft) } }
                     .padding(.horizontal, 32).frame(maxWidth: 980).frame(maxWidth: .infinity)
                 MailThreadMessages(vm: vm, draft: draft).id(vm.threadId)
                     // Text is selectable while the thread has the keys or the pointer is over it (§23.8).
@@ -886,7 +886,7 @@ extension MailPreviewHooks {
             let n = d.integer(forKey: "mlLinkCheck")
             if n > 0 {
                 let others = model.linkItems().filter { $0.role == .other }.prefix(n).map(\.id)
-                model.link?.checked.formUnion(others)
+                for id in others { model.link?.set(id, true) }
             }
         }
     }

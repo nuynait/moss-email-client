@@ -1,35 +1,70 @@
 import MossMailCore
 import SwiftUI
 
-/// Link mode's header (DESIGN.md §31): what is being linked and the keys.
-struct LinkBanner: View {
+/// The card in the Terminal look: the topics that become one, first the one `l` was pressed on (DESIGN.md §31, §47).
+struct TerminalLinkCard: View {
     @EnvironmentObject private var model: AppModel
     let link: LinkMode
 
+    private static let line: CGFloat = 24
+
     var body: some View {
-        HStack(spacing: 10) {
-            Text("◆ LINK RELATED").font(Theme.mono(12.5, .semibold)).foregroundStyle(Theme.blue)
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(RoundedRectangle(cornerRadius: 3).fill(Color(hex: 0x14222E)))
-            Text(model.subject(link.anchor)).font(Theme.mono(13.5, .semibold)).foregroundStyle(Theme.bright)
-                .lineLimit(1).frame(maxWidth: 380, alignment: .leading)
-            Text("· \(count) checked").font(Theme.mono(13)).foregroundStyle(count > 0 ? Theme.amber : Theme.dimmer)
-            KeyHint("l", label: "check")
-            KeyHint("o", label: "look")
-            KeyHint("↩", label: link.editing == nil ? "link" : "save")
-            KeyHint("esc", label: "cancel")
+        let ids = (link.editing == nil ? [link.anchor] : []) + link.checked
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Text("◆ " + title).font(Theme.mono(12.5, .semibold)).foregroundStyle(Theme.blue)
+                if link.editing == nil, link.checked.isEmpty { Text("check the topics about the same matter with l").foregroundStyle(Theme.dimmer) }
+                if link.waiting { Spinner(); Text("links after the download").foregroundStyle(Theme.amber) }
+                else if link.editing != nil || !link.checked.isEmpty { KeyHint("↩", label: model.linkHint.lowercased()).fixedSize().onTapGesture { model.finishLink() } }
+                Spacer(minLength: 0)
+            }
+            if ids.count > 6 {
+                ScrollViewReader { proxy in
+                    ScrollView { members(ids) }.frame(height: Self.line * 5.6)
+                        .onAppear { proxy.scrollTo(ids.last, anchor: .bottom) }
+                        .onChange(of: ids) { old, now in if now.count > old.count { proxy.scrollTo(now.last, anchor: .bottom) } }
+                }
+            } else { members(ids) }
         }
-        .font(Theme.mono(12.5))
+        .font(Theme.mono(13)).lineLimit(1)
+        .padding(.horizontal, 20).padding(.vertical, 10)
+        .background(Color(hex: 0x0F1922))
+        .overlay(alignment: .leading) { Rectangle().fill(Theme.blue.opacity(0.7)).frame(width: 3) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
     }
 
-    private var count: Int {
-        let kids = Set(link.editing.flatMap { model.groups.group($0)?.threadIds } ?? [])
-        return link.checked.filter { !kids.contains($0) }.count + (link.editing == nil ? 0 : link.checked.filter(kids.contains).count)
+    private var title: String {
+        if link.editing != nil { return model.linkTakesApart ? "THE TOPIC IS TAKEN APART" : "THESE STAY ONE TOPIC" }
+        return link.checked.isEmpty ? "LINK RELATED TOPICS" : "THESE BECOME ONE TOPIC"
+    }
+
+    private func members(_ ids: [String]) -> some View {
+        VStack(spacing: 0) { ForEach(ids, id: \.self) { member($0).id($0) } }
+    }
+
+    private func member(_ id: String) -> some View {
+        let row = model.linkRow(id), topics = model.groups.group(id)?.threadIds.count, start = link.editing == nil && id == link.anchor
+        return HStack(spacing: 10) {
+            Text(start ? "◆" : "▣").foregroundStyle(start ? Theme.blue : Theme.amber)
+            Text(row?.subject ?? "(no subject)").foregroundStyle(topics == nil ? Theme.bright : Theme.blue)
+            Text(topics.map { "\($0) topics" } ?? row.map { $0.lastFrom.isEmpty ? $0.participants : $0.lastFrom } ?? "").foregroundStyle(Theme.dimmer)
+            switch model.far(id) {
+            case .coming: Spinner(); Text("downloading").foregroundStyle(Theme.amber)
+            case .failed(let why): Text("not downloaded · \(why)").foregroundStyle(Theme.redSoft)
+            default: EmptyView()
+            }
+            // On the left: the panel stands over the right end.
+            if start { Text("· started here").foregroundStyle(Theme.dimmer) } else {
+                Text("×").foregroundStyle(Theme.dim).padding(.horizontal, 6).contentShape(Rectangle()).onTapGesture { model.toggleLink(id) }.help("take it out (l on its row)")
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(height: Self.line)
     }
 }
 
-/// The list in link mode: the topic linking from (greyed, on top), the edited group's threads under it, then the
-/// tab's other topics, each with a box.
+/// The list in link mode: the edited group's threads, what was checked on other pages, then the tab's topics, or what a
+/// search of all mail found; each with a box.
 struct LinkList: View {
     @EnvironmentObject private var model: AppModel
     @StateObject private var tail = ScrollTail()
@@ -37,42 +72,99 @@ struct LinkList: View {
     /// Redraws when the selection moves (mail.selectedId lives there, not in the mail's own changes).
     @EnvironmentObject private var selection: ListSelection
     @EnvironmentObject private var found: ListFind
+    @ObservedObject var results: MailResults
 
     var body: some View {
-        let items = model.linkItems()
-        let checked = model.link?.checked ?? []
+        let items = model.linkItems(), checked = model.link?.checked ?? [], inMail = model.linkInMail
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(items) { item in
-                        let row = item.row
-                        let mark: ThreadRowView.LinkMark = item.role == .anchor ? .anchor : (checked.contains(row.id) ? .checked : .unchecked)
-                        ThreadRowView(row: row, selected: row.id == mail.selectedId, tracked: model.isTracked(row.id),
-                                      pending: false, me: mail.account?.email ?? "",
-                                      status: model.isTracked(row.id) ? model.tracking.state(row.id) : nil,
-                                      summary: model.summaries.summary(row.id), phase: nil, session: nil,
-                                      groupCount: model.groups.group(row.id)?.threadIds.count,
-                                      linkMark: mark, child: item.role == .child,
-                                      find: found.row(row.id, current: row.id == mail.selectedId))
-                            .id(row.id)
-                            .onTapGesture { mail.selectedId = row.id }
-                        if item.role == .anchor || (item.role == .child && items.firstIndex(where: { $0.id == item.id }).map { $0 + 1 < items.count && items[$0 + 1].role == .other } == true) {
-                            if item.role == .child || model.link?.editing == nil {
-                                HStack(spacing: 10) {
-                                    Text("OTHER TOPICS ON THIS TAB").font(Theme.mono(11.5, .semibold)).foregroundStyle(Theme.faint).kerning(0.6)
-                                    Rectangle().fill(Theme.border).frame(height: 1)
-                                }
-                                .padding(.horizontal, 20).padding(.vertical, 8)
-                            }
+                    ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                        VStack(spacing: 0) {
+                            if i == 0 || items[i - 1].role != item.role { heading(item.role, items.count { $0.role == item.role }) }
+                            row(item, checked: checked.contains(item.id), inMail: inMail)
                         }
+                        .id(item.id)
                     }
+                    ending(items, inMail)
                     ScrollTailSpacer(tail: tail)
                 }
             }
+            .onAppear { if let id = mail.selectedId, id != items.first?.id { proxy.scrollTo(id) } }
             .onChange(of: mail.selectedId) { _, id in
                 if let id { withAnimation(.linear(duration: 0.08)) { proxy.scrollTo(id) } }
             }
             .vimScroll(tail, proxy: proxy, command: model.scrollCommand) { mail.selectedId }
+        }
+        .id(inMail)
+    }
+
+    private func row(_ item: LinkItem, checked: Bool, inMail: Bool) -> some View {
+        let row = item.row, atCursor = row.id == mail.selectedId, tracked = mail.isTracked(row)
+        return ThreadRowView(row: row, selected: atCursor, tracked: tracked, pending: false, me: mail.account?.email ?? "",
+                             status: tracked ? model.tracking.state(row.id) : nil,
+                             summary: inMail ? nil : model.summaries.summary(row.id), phase: nil, session: nil,
+                             groupCount: model.groups.group(row.id)?.threadIds.count,
+                             linkMark: checked ? .checked : .unchecked, child: item.role == .child,
+                             find: inMail ? results.current?.finder.map { RowFind(finder: $0) } : found.row(row.id, current: atCursor),
+                             far: item.far, place: item.place)
+            .onTapGesture { mail.selectedId = row.id }
+    }
+
+    private func heading(_ role: LinkItem.Role, _ count: Int) -> some View {
+        let title: String = switch role {
+        case .child: "IN THIS TOPIC"
+        case .elsewhere: "FROM OTHER PAGES"
+        case .other: AppModel.tabNames[model.currentTab - 1].uppercased()
+        case .found: results.current?.place == .gmail ? "ALREADY ON THIS MAC" : "FOUND IN ALL MAIL"
+        case .foundInGmail: "ONLY IN GMAIL"
+        }
+        return HStack(spacing: 10) {
+            Text("\(title) · \(count)").font(Theme.mono(11.5, .semibold)).foregroundStyle(Theme.faint).kerning(0.6)
+            Rectangle().fill(Theme.border).frame(height: 1)
+        }
+        .padding(.horizontal, 20).padding(.vertical, 8)
+    }
+
+    @ViewBuilder private func ending(_ items: [LinkItem], _ inMail: Bool) -> some View {
+        Group {
+            if !inMail {
+                HStack(spacing: 10) {
+                    if !items.contains(where: { $0.role == .other }) { Text("no other topics here").foregroundStyle(Theme.dimmer) }
+                    KeyHint("⌘F", "tab", label: "not here? search all mail").onTapGesture { model.findInMail() }
+                }
+            } else if let s = results.current {
+                let part = s.order.first.flatMap { s.parts[$0] }
+                if let e = part?.error { Text("Gmail search failed: \(e)").foregroundStyle(Theme.red) }
+                else if part?.signedOut == true { Text("Gmail can't be asked until you sign in again").foregroundStyle(Theme.red) }
+                else if s.running { HStack(spacing: 10) { Spinner(); Text("asking Gmail…").foregroundStyle(Theme.dimmer); KeyHint(".", label: "stop") } }
+                else {
+                    HStack(spacing: 10) {
+                        if items.isEmpty { Text(s.place == .gmail ? "nothing in Gmail matches" : "nothing on this Mac matches").foregroundStyle(Theme.dimmer) }
+                        if s.place == .mac { KeyHint("⇧↩", label: "search all of Gmail").onTapGesture { model.enterGmail(s.query) } }
+                    }
+                }
+            } else { Text("find topics in all your mail · what you checked stays checked").foregroundStyle(Theme.dimmer) }
+        }
+        .font(Theme.mono(13)).padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Over a topic that is looked into while linking.
+struct TerminalLinkInside: View {
+    @EnvironmentObject private var model: AppModel
+    let id: String
+
+    var body: some View {
+        if let link = model.link {
+            HStack(spacing: 12) {
+                Text("◆ LINKING").font(Theme.mono(12.5, .semibold)).foregroundStyle(Theme.blue)
+                Text(link.checked.contains(id) ? "▣ checked" : "□ not checked").foregroundStyle(link.checked.contains(id) ? Theme.amber : Theme.dim)
+                KeyHint("l", label: link.checked.contains(id) ? "uncheck, and back" : "check, and back").onTapGesture { model.toggleLinkInside(id) }
+                KeyHint("esc", label: "back to linking")
+                Spacer(minLength: 0)
+            }
+            .font(Theme.mono(13)).padding(.horizontal, 20).frame(height: 32).background(Color(hex: 0x0F1922))
         }
     }
 }
@@ -91,6 +183,7 @@ struct GroupView: View {
         let kids = model.groups.children(gid)
         let sel = max(0, min(kids.count - 1, state.row))
         VStack(spacing: 0) {
+            if model.link != nil { TerminalLinkInside(id: gid) }
             header(gid, count: kids.count)
             briefing(gid)
             columns

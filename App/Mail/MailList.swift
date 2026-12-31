@@ -20,7 +20,7 @@ struct MailListPane: View {
         VStack(spacing: 0) {
             header(visible)
             if model.link != nil {
-                MailLinkList()
+                MailLinkList(results: model.linkResults)
             } else if visible.isEmpty {
                 MailListEmpty()
             } else {
@@ -58,7 +58,7 @@ struct MailListPane: View {
                         }
                     }
                 }
-                MButton("New Email", icon: "square.and.pencil", kind: .primary, help: "New email (c)") { model.composeNew() }
+                if model.link == nil { MButton("New Email", icon: "square.and.pencil", kind: .primary, help: "New email (c)") { model.composeNew() } }
             }
             if showsControls && (tab == 2 || tab == 9) {
                 HStack(spacing: 8) {
@@ -85,7 +85,7 @@ struct MailListPane: View {
     private var showsControls: Bool { model.link == nil }
 
     private var title: String {
-        if model.link != nil { return "Link related topics" }
+        if model.link != nil { return "Link topics" }
         return MailTabs.titles[tab - 1]
     }
 
@@ -231,6 +231,9 @@ struct MailRow: View {
     var wide = false
     /// The search on this page: the row's words are marked.
     var find: RowFind?
+    /// Linking: only in Gmail; and where a result is.
+    var far: LinkItem.Far?
+    var place: String?
     var checkAction: (() -> Void)?
 
     /// Not private, so the row's memberwise init can be used from other files (a linked topic's thread list).
@@ -278,7 +281,7 @@ struct MailRow: View {
         .padding(.horizontal, 12).padding(.vertical, 11)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(background))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .strokeBorder(selected ? MS.selLine : (keyCursor ? MS.line3 : .clear), lineWidth: 1))
+            .strokeBorder(selected ? (keyCursor ? MS.btn : MS.selLine) : (keyCursor ? MS.line3 : .clear), lineWidth: selected && keyCursor ? 1.5 : 1))
         .overlay(alignment: .leading) {
             if restored {
                 RoundedRectangle(cornerRadius: 2).fill(MS.btn).frame(width: 3).padding(.vertical, 10)
@@ -324,7 +327,7 @@ struct MailRow: View {
         } else if case .failed = phase {
             (Text(fromName + " — ").foregroundColor(MS.ink3) + Text("summary failed · right-click to try again").foregroundColor(MS.danger))
                 .font(MS.body).lineLimit(1)
-        } else if groupCount != nil {
+        } else if groupCount != nil, row.snippet.isEmpty {
             Text("An agent writes this topic's title and description")
                 .font(MS.body).foregroundStyle(MS.muted).lineLimit(1)
         } else {
@@ -346,7 +349,9 @@ struct MailRow: View {
 
     private func chipLine(count: Bool, agent: Bool, detail: Bool) -> some View {
         HStack(spacing: 7) {
-            if row.origin == .filtered {
+            if let far {
+                farLabel(far)
+            } else if row.origin == .filtered {
                 MailFilteredChip(id: row.id, button: wide && selected)
             } else if pending {
                 Chip(text: "Waiting for Gmail", fg: MS.muted, icon: "arrow.triangle.2.circlepath")
@@ -357,8 +362,9 @@ struct MailRow: View {
             }
             if count, let groupCount {
                 Text("\(groupCount) topics").font(MS.small).foregroundStyle(MS.muted).fixedSize()
-            } else if count {
-                Text(row.messageCount == 1 ? "1 message" : "\(row.messageCount) messages").font(MS.small).foregroundStyle(MS.muted)
+            } else if count, far == nil {
+                Text((status == nil && !tracked ? place.map { $0.prefix(1).uppercased() + $0.dropFirst() + " · " } ?? "" : "")
+                     + (row.messageCount == 1 ? "1 message" : "\(row.messageCount) messages")).font(MS.small).foregroundStyle(MS.muted)
                     .fixedSize()
             }
             if agent, let session {
@@ -374,6 +380,21 @@ struct MailRow: View {
                     .fixedSize()
             }
         }
+    }
+
+    private func farLabel(_ far: LinkItem.Far) -> some View {
+        let (icon, words, color): (String, String, Color) = switch far {
+        case .there: ("globe", "Only in Gmail", MS.muted)
+        case .coming: ("arrow.down.to.line", "Downloading…", MS.accent)
+        case .failed: ("exclamationmark.circle.fill", "Download failed", MS.danger)
+        case .gone: ("questionmark.circle", "No longer in Gmail", MS.muted)
+        }
+        return HStack(spacing: 5) {
+            Image(systemName: icon).font(MS.font(11, .medium))
+            Text(words).font(MS.font(12, far == .there || far == .gone ? .regular : .semibold))
+        }
+        .foregroundStyle(color).fixedSize()
+        .help({ if case .failed(let why) = far { return why }; return "" }())
     }
 
     /// The chip's words: overdue follow-ups say how late.

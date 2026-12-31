@@ -1,21 +1,61 @@
 import AppKit
 import MossMailCore
 
-/// `l` in a list: marking related topics (DESIGN.md §31). The topic `l` was pressed on stays on top (it can't link
-/// to itself); `l` checks others, `o` looks inside one, `↩` links, `esc` cancels.
+/// `l` in a list: the topics that become one (DESIGN.md §31, §47). A card on top of the list names them, first the one `l`
+/// was pressed on; `l` checks others, on this page, on another one or in all mail; `o` looks inside one, `↩` links, `esc`
+/// cancels.
 struct LinkMode: Equatable {
     /// The thread `l` was pressed on, or the group being edited.
-    var anchor: String
-    /// The group being edited: its threads are listed under it, checked.
-    var editing: String?
-    /// Checked rows: thread ids, and parent rows of other groups (all their threads join).
-    var checked: Set<String>
+    let anchor: String
+    /// The group being edited: its threads are listed first, checked.
+    let editing: String?
+    /// Thread ids, and parent rows of other groups (all their threads join), in the order they were checked.
+    private(set) var checked: [String]
+    /// Everything that was checked at some time: it stays in the list on every page, so the keys can check it again.
+    private(set) var seen: [String]
+    /// Checked email that was only in Gmail, until it is on this Mac.
+    var coming: [String: Coming] = [:]
+    /// `↩` was pressed: it links as soon as the downloads are in.
+    var waiting = false
+    /// The row the keys were on before "All mail".
+    var cursor: String?
+
+    struct Coming: Equatable {
+        let row: ThreadRow
+        var failed: String?
+    }
+
+    init(anchor: String, editing: String?, checked: [String]) {
+        self.anchor = anchor
+        self.editing = editing
+        self.checked = checked
+        seen = checked
+    }
+
+    mutating func set(_ id: String, _ on: Bool) {
+        waiting = false
+        checked.removeAll { $0 == id }
+        guard on else { return }
+        checked.append(id)
+        if !seen.contains(id) { seen.append(id) }
+    }
+
+    /// Checked and not on this Mac yet.
+    var missing: [String] { checked.filter { coming[$0] != nil } }
 }
 
 struct LinkItem: Identifiable {
-    enum Role { case anchor, child, other }
+    /// Where the list shows it: under the group being edited, checked on another page, on this tab, in the results of all mail.
+    enum Role { case child, elsewhere, other, found, foundInGmail }
+
+    /// Only in Gmail.
+    enum Far: Equatable { case there, coming, failed(String), gone }
+
     let row: ThreadRow
     let role: Role
+    var far: Far?
+    /// "Inbox", "Finished": where a result is.
+    var place: String?
     var id: String { row.id }
 }
 
@@ -45,75 +85,125 @@ extension AppModel {
         guard mail.account != nil else { return }
         // A thread already in a group (from search) edits that group.
         if let g = ThreadGroup.isGroupId(id) ? groups.group(id) : groups.group(of: id) {
-            link = LinkMode(anchor: g.id, editing: g.id, checked: Set(g.threadIds))
-            mail.selectedId = groups.children(g.id).first?.id ?? g.id
-            mail.notice = "linking · this topic's threads are checked · l unchecks one or checks others · ↩ saves"
+            link = LinkMode(anchor: g.id, editing: g.id, checked: groups.children(g.id).map(\.id))
         } else {
             link = LinkMode(anchor: id, editing: nil, checked: [])
-            mail.selectedId = linkItems().first { $0.role != .anchor }?.id ?? id
-            mail.notice = "linking · l checks related topics · o looks inside one · ↩ links · esc cancels"
         }
+        mail.selectedId = linkItems().first?.id
     }
 
-    /// The list in link mode: the anchor (and, when editing, its threads), then everything else on the tab.
+    /// The list in link mode: the topics of this page, or what a search of all mail found. The topic `l` was pressed on is
+    /// only in the card.
     func linkItems() -> [LinkItem] {
         guard let link else { return [] }
-        var out: [LinkItem] = []
-        var shown = Set<String>()
-        if let gid = link.editing {
-            if let p = groups.parentRow(gid) { out.append(LinkItem(row: p, role: .anchor)); shown.insert(gid) }
-            for k in groups.children(gid) { out.append(LinkItem(row: k, role: .child)); shown.insert(k.id) }
-        } else if let r = mail.anyRow(link.anchor) {
-            out.append(LinkItem(row: r, role: .anchor))
-            shown.insert(r.id)
+        if linkInMail { return linkFound() }
+        var out: [LinkItem] = [], shown: Set = [link.anchor]
+        if let gid = link.editing { for k in groups.children(gid) where shown.insert(k.id).inserted { out.append(LinkItem(row: k, role: .child, place: place(k.id, labels: k.labelIds))) } }
+        let here = mail.visibleRows, onPage = Set(here.map(\.id))
+        for id in link.seen where !onPage.contains(id) && !shown.contains(id) {
+            guard let r = linkRow(id) else { continue }
+            shown.insert(id)
+            out.append(LinkItem(row: r, role: .elsewhere, far: far(id), place: place(id, labels: r.labelIds)))
         }
-        for r in mail.visibleRows where !shown.contains(r.id) {
-            out.append(LinkItem(row: r, role: .other))
+        for r in here where !shown.contains(r.id) {
+            out.append(LinkItem(row: r, role: .other, far: far(r.id) ?? (mail.filteredRow(r.id) != nil ? .there : nil)))
         }
         return out
     }
 
+    func far(_ id: String) -> LinkItem.Far? { link?.coming[id].map { c in c.failed.map { .failed($0) } ?? .coming } }
+
+    /// A checked topic's row, wherever it is.
+    func linkRow(_ id: String) -> ThreadRow? {
+        ThreadGroup.isGroupId(id) ? groups.parentRow(id) : link?.coming[id]?.row ?? groups.row(id)
+    }
+
+    /// The threads that become one topic.
+    private func linkThreads(_ l: LinkMode) -> [String] {
+        let kids = l.editing.flatMap { groups.group($0)?.threadIds } ?? []
+        // The ones that stay keep their order, so a list that is as before counts as unchanged.
+        return (l.editing == nil ? [l.anchor] : kids.filter(l.checked.contains))
+            + l.checked.filter { !kids.contains($0) }.flatMap { ThreadGroup.isGroupId($0) ? groups.group($0)?.threadIds ?? [] : [$0] }
+    }
+
+    /// Too few are left for a topic: `↩` takes it apart.
+    var linkTakesApart: Bool { link.map { $0.editing != nil && linkThreads($0).count < 2 } ?? false }
+
+    /// What the button and the hint of `↩` say.
+    func linkTitle(_ words: (Int) -> String) -> String {
+        guard let l = link else { return "Link" }
+        if l.editing != nil { return linkTakesApart ? "Unlink" : "Save" }
+        return l.checked.isEmpty ? "Link" : words(l.checked.count + 1)
+    }
+
     func handleLink(_ l: LinkMode, chars: String, shift: Bool, isReturn: Bool) -> Bool {
-        let items = linkItems()
         func move(_ d: Int) {
+            let items = linkItems()
             guard !items.isEmpty else { return }
-            let i = items.firstIndex { $0.id == mail.selectedId } ?? 0
+            let i = items.firstIndex { $0.id == mail.selectedId } ?? (d > 0 ? -1 : 0)
             mail.selectedId = items[max(0, min(items.count - 1, i + d))].id
         }
         if let n = Int(chars), (1...9).contains(n), n != 4, n != 7, n != 8 { goTab(n); return true }
-        if isReturn { finishLink(); return true }
+        if isReturn {
+            // The held key that searched, or that marked the matches, doesn't link too.
+            if shift, linkInMail { enterGmail(linkResults.current?.query ?? find.text) } else { finishLink() }
+            return true
+        }
         switch (chars.lowercased(), shift) {
         case ("j", false): move(1)
         case ("k", false): move(-1)
-        case ("g", true): mail.selectedId = items.last?.id
-        case ("l", false), (" ", false):
-            guard let id = mail.selectedId, let item = items.first(where: { $0.id == id }) else { return true }
-            if item.role == .anchor { mail.notice = "this is the topic you are linking from · it can't link to itself"; return true }
-            if link?.checked.contains(id) == true { link?.checked.remove(id) } else { link?.checked.insert(id) }
-        case ("o", false): if let id = mail.selectedId { openThread(id) }
+        case ("g", true): selectEdge(last: true)
+        case ("l", false), (" ", false): if let id = mail.selectedId { toggleLink(id) }
+        case ("o", false): if let id = mail.selectedId { lookInside(id) }
+        case (".", false) where linkInMail: linkResults.stop()
         default:
-            mail.notice = "linking · l check · o look · ↩ link · esc cancel"
+            mail.notice = "linking · l check · o look · ↩ link · esc \(linkInMail ? "back" : "cancel")"
         }
         return true
+    }
+
+    /// `l`, or a click on a row. An email that is only in Gmail downloads as it is checked.
+    func toggleLink(_ id: String) {
+        guard let l = link else { return }
+        if id == l.anchor { mail.notice = "this is the topic you are linking from · it can't link to itself"; return }
+        if l.checked.contains(id) { link?.set(id, false); return }
+        let item = linkItems().first { $0.id == id }
+        if item?.far == .gone { mail.notice = "Gmail no longer has this email"; return }
+        link?.set(id, true)
+        if let item, let far = item.far, far != .coming { bring(item) }
+    }
+
+    /// `l` inside a topic that was looked into: it is checked, and the list is back.
+    func toggleLinkInside(_ id: String) {
+        toggleLink(id)
+        if case .thread = screen { closeThread() } else if let g = groupView { groupView = nil; mail.selectedId = g.gid }
+    }
+
+    /// `o`, or Look Inside.
+    func lookInside(_ id: String) {
+        if linkItems().first(where: { $0.id == id })?.far != nil { mail.notice = "this email is only in Gmail · l checks and downloads it"; return }
+        let search = linkInMail ? linkResults.current : nil
+        openThread(id)
+        guard let search else { return }
+        // Its words are marked inside, and `esc` comes back to the results.
+        if case .thread(id, _) = screen {} else if groupView?.gid != id { return }
+        linkResults.keep()
+        find.follow(search.query, finder: search.finder)
     }
 
     /// `↩` in link mode: one group of the checked topics. The threads' own sessions, and those of groups merged
     /// in, are deleted; one new session writes the parent's title and description.
     func finishLink() {
         guard let l = link else { return }
-        var members: [String] = []
-        if let gid = l.editing {
-            members = (groups.group(gid)?.threadIds ?? []).filter { l.checked.contains($0) }
-        } else {
-            members = [l.anchor]
+        if l.editing == nil, l.checked.isEmpty { mail.notice = "check at least one related topic with l (or esc to cancel)"; return }
+        if let id = l.missing.first(where: { l.coming[$0]?.failed != nil }), let r = l.coming[id]?.row {
+            mail.notice = "“\(r.subject)” wasn't downloaded · uncheck it, or check it again to try once more"
+            return
         }
-        let editingKids = Set(l.editing.flatMap { groups.group($0)?.threadIds } ?? [])
-        for id in l.checked where !editingKids.contains(id) {
-            if ThreadGroup.isGroupId(id) { members += groups.group(id)?.threadIds ?? [] } else { members.append(id) }
-        }
-        if l.editing == nil && members.count < 2 { mail.notice = "check at least one related topic with l (or esc to cancel)"; return }
+        guard l.missing.isEmpty else { link?.waiting = true; return }
+        let members = linkThreads(l)
         if let gid = l.editing, groups.group(gid)?.threadIds == members {
-            link = nil
+            endLink()
             mail.notice = "nothing changed"
             return
         }
@@ -130,7 +220,7 @@ extension AppModel {
         old.forEach(sessions.delete)
         groups.apply(result)
         tracking.refresh()
-        link = nil
+        endLink()
         if let g = result.group {
             summaries.request(g.id, choice: nil)
             for other in result.save where other.id != g.id { summaries.request(other.id, choice: nil) }
@@ -138,9 +228,27 @@ extension AppModel {
             let removed = old.isEmpty ? "" : " · \(old.count) old session\(old.count == 1 ? "" : "s") removed"
             mail.notice = "linked \(g.threadIds.count) topics\(removed) · an agent is writing the topic's title"
         } else {
-            mail.selectedId = members.first
+            mail.selectedId = members.first ?? l.checked.first
             mail.notice = "the topic is unlinked · its threads are back on their own"
         }
+        mail.keepSelection()
+    }
+
+    /// `esc`, or Cancel.
+    func cancelLink() {
+        guard let l = link else { return }
+        endLink()
+        if let id = mail.selectedId, !mail.visibleRows.contains(where: { $0.id == id }) { mail.selectedId = l.anchor }
+        mail.keepSelection()
+        mail.notice = "linking cancelled · nothing changed"
+    }
+
+    /// The list is the page's again; its search of all mail goes.
+    private func endLink() {
+        let inMail = linkInMail
+        link = nil
+        if inMail { find.close() }
+        linkResults.close()
     }
 
     // MARK: subtopic list
@@ -171,6 +279,8 @@ extension AppModel {
         case ("s", true): summarize(g.gid)
         case ("i", true): markTopicRead(g.gid)
         case ("l", false):
+            // While linking it is one of the topics that can be checked.
+            if link != nil { toggleLinkInside(g.gid); return true }
             groupView = nil
             startLink(g.gid)
         case ("u", false): mail.undo()

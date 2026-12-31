@@ -596,7 +596,7 @@ enum UIScript {
         if m.deleteDraft != nil { s.append("deleteDraft") }
         if m.draftPicker != nil { s.append("draftPicker") }
         if m.versionsView != nil { s.append("versions") }
-        if m.link != nil { s.append("link") }
+        if m.link != nil { s.append(m.linkState) }
         if let q = m.question { s.append("question='\(q.text)'") }
         let ss = m.mail.sessions
         if !AgentSessions.preview, !ss.sessions.isEmpty {

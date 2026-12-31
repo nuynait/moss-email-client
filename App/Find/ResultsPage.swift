@@ -172,7 +172,7 @@ struct ResultsPage: View {
                         ForEach(part.shown) { r in row(r, part, s) }
                         if s.several { note(part, s) }
                     }
-                    if !s.several { ending(s, none: sections.allSatisfy(\.shown.isEmpty)) }
+                    if !s.several { ResultsEnding(results: results, search: s, none: sections.allSatisfy(\.shown.isEmpty)) }
                 }
                 .padding(.horizontal, 22).padding(.top, 4).padding(.bottom, 80)
                 .frame(maxWidth: Self.width).frame(maxWidth: .infinity)
@@ -248,43 +248,6 @@ struct ResultsPage: View {
         }
     }
 
-    /// Under the last result of one account: Gmail for what isn't here, or how Gmail's answer goes.
-    @ViewBuilder private func ending(_ s: MailResults.Search, none: Bool) -> some View {
-        let part = s.order.first.flatMap { s.parts[$0] }
-        if let e = part?.error { MailErrorLine(text: "Gmail search failed: \(e)").padding(.horizontal, 12).padding(.top, 10) }
-        if part?.signedOut == true, part?.results.isEmpty == true, let a = s.order.first, let m = results.model(a) {
-            VStack(spacing: 10) {
-                Text("Google ended the sign-in").font(MS.font(15, .semibold))
-                Text("Gmail can't be asked until you sign in again.").foregroundStyle(MS.muted)
-                HStack(spacing: 8) {
-                    MButton(m.mail.signingInAgain ? "Waiting for Google…" : "Sign In Again", kind: .primary) { m.mail.signInAgain() }
-                    if let n = part?.kept.count, n > 0 { MButton("Show \(resultCount(n)) on This Mac") { results.showKept(a) } }
-                }
-            }
-            .frame(maxWidth: .infinity).padding(.top, 60)
-        } else if s.running {
-            HStack(spacing: 10) {
-                MSSpinner(size: 12)
-                Text("Asking Gmail… results appear as they're found.")
-            }
-            .foregroundStyle(MS.muted).padding(.horizontal, 14).padding(.vertical, 14)
-        } else if none, part?.error == nil {
-            VStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").font(MS.font(20, .semibold)).foregroundStyle(MS.muted)
-                Text(s.scope != .everywhere && s.count > 0 ? "Nothing here · try All" : (s.place == .gmail ? "Nothing in Gmail matches “\(s.query)”" : "Nothing on this Mac matches “\(s.query)”"))
-                    .font(MS.font(15, .semibold)).lineLimit(2).multilineTextAlignment(.center)
-                if s.place == .gmail { Text("Gmail matches whole words. Try fewer words, or from:name.").foregroundStyle(MS.muted) } else {
-                    Text("It may be in Gmail but not on this Mac yet.").foregroundStyle(MS.muted)
-                    MButton("Search All of Gmail", icon: "globe", kind: .primary, help: "Ask Gmail for these words (⇧↩)", key: "⇧↩") { model.enterGmail(s.query) }
-                }
-            }
-            .frame(maxWidth: .infinity).padding(.top, 60)
-        } else if s.place == .mac, !none {
-            MButton("Not here? Search all of Gmail", icon: "globe", kind: .link, help: "Ask Gmail for these words (⇧↩)", key: "⇧↩") { model.enterGmail(s.query) }
-                .padding(.leading, 48).padding(.top, 10)
-        }
-    }
-
     private var selectionBar: some View {
         HStack(spacing: 10) {
             Text("\(results.marked.count) selected").font(MS.font(13, .semibold)).contentTransition(.numericText())
@@ -345,6 +308,51 @@ struct ResultsPage: View {
                 .padding(.horizontal, 6).padding(.vertical, 2)
                 .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(MS.subtle))
             Text(text).font(MS.small).foregroundStyle(MS.muted)
+        }
+    }
+}
+
+/// Under the last result of one account: Gmail for what isn't here, or how Gmail's answer goes.
+struct ResultsEnding: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject var results: MailResults
+    let search: MailResults.Search
+    let none: Bool
+    var indent: CGFloat = 48
+
+    var body: some View {
+        let s = search, part = s.order.first.flatMap { s.parts[$0] }
+        if let e = part?.error { MailErrorLine(text: "Gmail search failed: \(e)").padding(.horizontal, 12).padding(.top, 10) }
+        if part?.signedOut == true, part?.results.isEmpty == true, let a = s.order.first, let m = results.model(a) {
+            VStack(spacing: 10) {
+                Text("Google ended the sign-in").font(MS.font(15, .semibold))
+                Text("Gmail can't be asked until you sign in again.").foregroundStyle(MS.muted)
+                HStack(spacing: 8) {
+                    MButton(m.mail.signingInAgain ? "Waiting for Google…" : "Sign In Again", kind: .primary) { m.mail.signInAgain() }
+                    if let n = part?.kept.count, n > 0 { MButton("Show \(resultCount(n)) on This Mac") { results.showKept(a) } }
+                }
+            }
+            .frame(maxWidth: .infinity).padding(.top, 60)
+        } else if s.running {
+            HStack(spacing: 10) {
+                MSSpinner(size: 12)
+                Text("Asking Gmail… results appear as they're found.")
+            }
+            .foregroundStyle(MS.muted).padding(.horizontal, 14).padding(.vertical, 14)
+        } else if none, part?.error == nil {
+            VStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").font(MS.font(20, .semibold)).foregroundStyle(MS.muted)
+                Text(s.scope != .everywhere && s.count > 0 ? "Nothing here · try All" : (s.place == .gmail ? "Nothing in Gmail matches “\(s.query)”" : "Nothing on this Mac matches “\(s.query)”"))
+                    .font(MS.font(15, .semibold)).lineLimit(2).multilineTextAlignment(.center)
+                if s.place == .gmail { Text("Gmail matches whole words. Try fewer words, or from:name.").foregroundStyle(MS.muted) } else {
+                    Text("It may be in Gmail but not on this Mac yet.").foregroundStyle(MS.muted)
+                    MButton("Search All of Gmail", icon: "globe", kind: .primary, help: "Ask Gmail for these words (⇧↩)", key: "⇧↩") { model.enterGmail(s.query) }
+                }
+            }
+            .frame(maxWidth: .infinity).padding(.top, 60)
+        } else if s.place == .mac, !none {
+            MButton("Not here? Search all of Gmail", icon: "globe", kind: .link, help: "Ask Gmail for these words (⇧↩)", key: "⇧↩") { model.enterGmail(s.query) }
+                .padding(.leading, indent).padding(.top, 10)
         }
     }
 }
@@ -472,10 +480,12 @@ extension AppModel {
         case .notDownloaded, .downloading, .failed: return "only in Gmail"
         case .downloaded where search == .gmail, .onThisMac where search == .gmail: return "on this Mac"
         default:
-            if r.labels.contains(Gmail.SystemLabel.inbox) { return "inbox" }
-            if tracking.isFinished(r.id) { return "finished" }
-            return "all mail"
+            return place(r.id, labels: r.labels)
         }
+    }
+
+    func place(_ id: String, labels: [String]) -> String {
+        labels.contains(Gmail.SystemLabel.inbox) ? "inbox" : (tracking.isFinished(id) ? "finished" : "all mail")
     }
 
     /// Older or newer; the words in the panel follow.
@@ -488,6 +498,6 @@ extension AppModel {
 
     func enterGmail(_ words: String) {
         find.blur()
-        results.search(words, in: .gmail)
+        panelResults.search(words, in: .gmail)
     }
 }

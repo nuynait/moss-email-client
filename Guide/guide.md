@@ -155,7 +155,7 @@ Tracked topics have their own tabs: **Tracked**, **Waiting** and **Finished**. `
 
 In Gmail, tracked topics wear a label (`tracked`). You can rename it in Settings → Accounts.
 
-**Linked topics**: mark related topics with `x` and link them with `l`. They become one row with one summary.
+**Linked topics**: emails about the same matter can become one row with one summary, one status and one agent session. Mark them with `x` and press `l`. Or press `l` on one of them: the list gets check boxes, and a card on top shows what will be linked. Check the others with `l`, also on other tabs, and press `↩`. If one isn't in the list, press `⌘F` and then `tab` to find it in all your mail. An email that is only in Gmail is downloaded when you check it. Press `l` on a linked topic to add an email or take one out.
 
 ## Agents
 

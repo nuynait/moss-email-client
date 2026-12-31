@@ -99,6 +99,12 @@ final class GmailSearchController {
 
     /// Downloads one whole thread and says how it went. It stays out of the inbox and isn't tracked.
     func fetch(_ id: String) async -> ResultState {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "testGmail") {
+            try? await Task.sleep(for: .seconds(2))
+            return UserDefaults.standard.bool(forKey: "testGmailFails") ? .failed("no internet connection") : .downloaded
+        }
+        #endif
         guard let engine else { return .failed("this account isn't signed in") }
         do { return try await engine.download(id, origin: .search, priority: .user) > 0 ? .downloaded : .notFound } catch {
             AppLog.error("fetch", "thread \(id) not downloaded: \(error)")

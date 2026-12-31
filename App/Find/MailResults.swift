@@ -427,6 +427,9 @@ final class MailResults: ObservableObject {
         clearMarks()
     }
 
+    /// It was downloaded from outside the results.
+    func arrived(_ id: String) { for a in Set(history.flatMap(\.order)) { setState(Key(account: a, id: id), .downloaded) } }
+
     private func setState(_ k: Key, _ state: GmailSearchController.ResultState) {
         for i in history.indices {
             guard let j = history[i].parts[k.account]?.results.firstIndex(where: { $0.id == k.id }) else { continue }

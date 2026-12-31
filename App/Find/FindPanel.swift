@@ -23,11 +23,11 @@ private struct FindPanelPlace: View {
             Color.clear.allowsHitTesting(false)
             if find.isOpen {
                 if look.isMail {
-                    MailFindPanel(find: find, list: find.list, results: model.results)
+                    MailFindPanel(find: find, list: find.list, results: model.panelResults)
                         .padding(.top, mailTitleBarHeight + 6).padding(.trailing, 14)
                         .transition(.opacity.combined(with: .offset(y: -6)))
                 } else {
-                    TerminalFindPanel(find: find, list: find.list, results: model.results).padding(.top, 40).padding(.trailing, 14)
+                    TerminalFindPanel(find: find, list: find.list, results: model.panelResults).padding(.top, 40).padding(.trailing, 14)
                 }
             }
         }

@@ -23,7 +23,7 @@ extension AccountHub {
         if m.isSettingsScreen { m.closeSettings() }
         openMainWindow?()
         if several, !globalOpen { globalOpen = true }
-        m.findInMail()
+        m.findInMail(inTab: true)
     }
 }
 

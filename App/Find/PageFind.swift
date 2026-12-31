@@ -36,7 +36,7 @@ final class PageFind: ObservableObject {
     }
     var back: Back?
     /// The panel over the results, while one of them is open.
-    struct Behind { let isOpen: Bool, back: Back? }
+    struct Behind { let isOpen: Bool, home: Home, back: Back? }
     var behind: Behind?
 
     /// What "This page" looks for. After a result was opened: the words of that search, as the index finds them.
@@ -77,7 +77,7 @@ final class PageFind: ObservableObject {
     /// The panel goes with an opened result: its words are marked in the email.
     func follow(_ query: String, finder: TextFinder?) {
         blur()
-        behind = Behind(isOpen: isOpen, back: back)
+        behind = Behind(isOpen: isOpen, home: home, back: back)
         back = nil
         text = query
         words = finder
@@ -93,6 +93,7 @@ final class PageFind: ObservableObject {
         blur()
         behind = nil
         back = b.back
+        home = b.home
         words = nil
         entered = false
         text = query

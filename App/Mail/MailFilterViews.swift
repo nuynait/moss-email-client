@@ -336,6 +336,30 @@ struct MailRemotePane: View {
 
     var body: some View {
         let state = filtered.downloads[row.id]
+        MailRemoteCard(row: row, title: "Not downloaded", why: why, running: state == .running,
+                       problem: { if case .failed(let e) = state { return e }; return nil }(), button: "Download", key: "↩") { model.openThread(row.id) }
+    }
+
+    private var why: String {
+        let set = mail.filters.set
+        let m = set.active.first { f in f.labelIds.contains(where: row.labelIds.contains) || (f.from.map { $0.lowercased().contains(row.lastFromEmail.lowercased()) } ?? false) }
+        let filter = m.map { "your Gmail filter “\($0.title)”, which has" } ?? "one of your Gmail filters with"
+        return "It matches \(filter) Skip download on. Once downloaded, it stays here, and so do later replies."
+    }
+}
+
+/// An email that is only in Gmail: what is known of it, and the way to have it here.
+struct MailRemoteCard: View {
+    let row: ThreadRow
+    let title: String
+    let why: String
+    let running: Bool
+    let problem: String?
+    let button: String?
+    let key: String
+    let act: () -> Void
+
+    var body: some View {
         VStack(spacing: 0) {
             Spacer()
             VStack(alignment: .leading, spacing: 16) {
@@ -358,17 +382,15 @@ struct MailRemotePane: View {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "cloud").font(MS.font(14, .medium)).foregroundStyle(MS.accent).frame(width: 20)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Not downloaded").font(MS.font(13, .semibold))
+                        Text(title).font(MS.font(13, .semibold))
                         Text(why).font(MS.small).foregroundStyle(MS.muted).fixedSize(horizontal: false, vertical: true)
-                        if case .failed(let e) = state { Text("Download failed: \(e)").font(MS.small).foregroundStyle(MS.danger).lineLimit(2) }
+                        if let problem { Text("Download failed: \(problem)").font(MS.small).foregroundStyle(MS.danger).lineLimit(2) }
                     }
                     Spacer(minLength: 8)
-                    if state == .running {
+                    if running {
                         HStack(spacing: 7) { MSSpinner(size: 12); Text("Downloading…").foregroundStyle(MS.muted) }.frame(height: 30)
-                    } else {
-                        MButton("Download", icon: "arrow.down.circle", kind: .primary, small: false, help: "Download the whole thread (↩)", key: "↩") {
-                            model.openThread(row.id)
-                        }
+                    } else if let button {
+                        MButton(button, icon: "arrow.down.circle", kind: .primary, small: false, help: "Download the whole thread (\(key))", key: key, action: act)
                     }
                 }
             }
@@ -382,13 +404,6 @@ struct MailRemotePane: View {
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(MS.spring, value: state)
-    }
-
-    private var why: String {
-        let set = mail.filters.set
-        let m = set.active.first { f in f.labelIds.contains(where: row.labelIds.contains) || (f.from.map { $0.lowercased().contains(row.lastFromEmail.lowercased()) } ?? false) }
-        let filter = m.map { "your Gmail filter “\($0.title)”, which has" } ?? "one of your Gmail filters with"
-        return "It matches \(filter) Skip download on. Once downloaded, it stays here, and so do later replies."
+        .animation(MS.spring, value: running)
     }
 }

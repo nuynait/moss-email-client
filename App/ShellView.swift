@@ -456,8 +456,7 @@ struct BottomBar: View {
             KeyHint("t", label: "status"); KeyHint("d", label: "defer")
             KeyHint("⇧S", label: "topic summary"); KeyHint("l", label: "edit links"); KeyHint("esc", label: "back")
         case .tab(let n) where AppModel.mailbox(forTab: n) != nil && model.link != nil:
-            KeyHint("j", "k", label: "move"); KeyHint("l", label: "check"); KeyHint("o", label: "look inside")
-            KeyHint("/", label: "search"); KeyHint("↩", label: model.link?.editing == nil ? "link" : "save"); KeyHint("esc", label: "cancel")
+            TerminalLinkHints(find: model.find, results: model.linkResults)
         case .tab(let n) where AppModel.mailbox(forTab: n) != nil:
             if !mail.marked.isEmpty {
                 Text("\(mail.marked.count) SELECTED").font(Theme.mono(11.5, .semibold)).foregroundStyle(Color(hex: 0x1A1408))
@@ -506,6 +505,17 @@ private struct TerminalResultsHints: View {
 
     var body: some View {
         if results.current?.running == true { KeyHint(".", label: "stop") }
+        TerminalHints(set: MailHints.screenSet(model, thread: nil, inText: false))
+    }
+}
+
+private struct TerminalLinkHints: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject var find: PageFind
+    @ObservedObject var results: MailResults
+
+    var body: some View {
+        if results.current?.running == true, model.linkInMail { KeyHint(".", label: "stop") }
         TerminalHints(set: MailHints.screenSet(model, thread: nil, inText: false))
     }
 }

@@ -754,9 +754,16 @@ final class MailController: ObservableObject {
         // Settings → Account "stored threads".
         let stored = index.threadCount(account: account.id)
         if counts[.all] != stored { counts[.all] = stored }
-        if let sel = selectedId, !visibleRows.contains(where: { $0.id == sel }) { selectedId = visibleRows.first?.id }
-        if selectedId == nil { selectedId = visibleRows.first?.id }
+        keepSelection()
     }
+
+    /// The cursor is on a row that is there. While linking, the list has rows of its own (`holdsCursor`).
+    func keepSelection() {
+        if holdsCursor?(selectedId) == true { return }
+        let shown = visibleRows
+        if selectedId.map({ id in !shown.contains { $0.id == id } }) ?? true { selectedId = shown.first?.id }
+    }
+    var holdsCursor: ((String?) -> Bool)?
 
     /// The mailbox as stored, before live rows go between them.
     private var storedRows: [ThreadRow] = []
@@ -765,7 +772,7 @@ final class MailController: ObservableObject {
     func mergeFiltered() {
         guard mailbox == .all else { return }
         rows = filtered.merged(storedRows)
-        if let sel = selectedId, !visibleRows.contains(where: { $0.id == sel }) { selectedId = visibleRows.first?.id }
+        if selectedId != nil { keepSelection() }
     }
 
     /// The row, when it is one that is only in Gmail (`f` in 6:all mail).

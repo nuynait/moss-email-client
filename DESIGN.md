@@ -1675,11 +1675,14 @@ A parent topic groups threads about one matter (e.g. the coffee list and the
 water filter for the same café opening) so they share one status and one agent session.
 The parent is not an email.
 
-- **Link mode** (`l` in a list): the topic `l` was pressed on stays on top,
-  greyed with ◆ (it can't link to itself); every other topic on the tab gets a
-  box. `l` checks or unchecks (checking a parent brings all its threads), `j k`
-  move, `o` looks inside one (back is still link mode), `/` searches, `↩` links,
-  `esc` cancels. Tabs 1–3, 5, 6 can be switched while linking.
+- **Link mode** (`l` in a list, changed 2026-12-31): a card on top names every
+  topic that will become one, first the one `l` was pressed on ("started
+  here", it can't link to itself); ✕ takes one out. Every other topic on the
+  tab gets a box. `l` checks or unchecks (a parent brings all its threads),
+  `j k` move, `o` looks inside one (`l` there checks it, `esc` is back), `⌘F`
+  and `/` search (§47), `↩` links, `esc` cancels. Tabs 1–3, 5, 6 can be
+  switched while linking: what was checked elsewhere is listed first, under
+  "From other pages".
 - **Editing**: `l` on a parent (or in its subtopic list) opens link mode with
   its threads listed under it as a tree, checked; uncheck to take one out,
   check others to add. A group left with one thread dissolves; a thread
@@ -2475,8 +2478,10 @@ back; the words stay. This replaces §27, the search of §23.1 and the global se
   both. A plain `↩` there says "⌘Enter sends".
 - **Linking** has the same panel. A card on top of its list names every topic that will become one, first the one where `l` was
   pressed; ✕ takes one out, and it stays while searching. Results of all mail come into the same list with check boxes; the
-  Search tab isn't touched. `l` on an email that is only in Gmail checks and downloads it; linking waits for that. A held `↩` can't
-  search and link in one go.
+  Search tab isn't touched, and `esc` goes from the results back to the list with every check kept. `l` on an email that is only in
+  Gmail checks and downloads it (not to the inbox, not tracked); linking waits for that, and a download that failed says so: nothing
+  is linked until it is unchecked or tried again. Email beside the list is only read here: Look Inside, or Check and Download.
+- **A held `↩` does one thing**, everywhere outside text: it can't search and link, or link and open, in one go.
 - **Settings and the guide** have no search. The shortcuts page keeps its own, and `⌘F` opens it like `/`.
 - **What a match is.** *This page*: the typed text as one piece, anywhere, like a browser. *All mail*: every word where a word
   begins with it, which is what the index and Gmail find; the results mark exactly that. Case, accents, curly quotes and
