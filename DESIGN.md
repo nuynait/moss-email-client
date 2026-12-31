@@ -347,7 +347,7 @@ leaves the field first.
 | `x` | Select (multi-select for archive / label) |
 | `#` | Delete (trash) |
 | `!` | Spam |
-| `⇧U` / `⇧I` | Mark unread / read |
+| `⇧U` / `⇧I` | Mark unread / read (`⇧I` on a topic, or in its subtopic list: every thread in it) |
 | `G` / `gg` | Last / first thread |
 
 ### Thread view
@@ -1068,8 +1068,12 @@ and an earlier one disagree, this section wins.
   countdown ends the app sends:
   - window open: a distinctive "sent" animation;
   - window closed: it sends in the background and posts a notification.
+- **⌘⇧↩ sends it now** (both looks, 2026-12-30; before, only the Mail look had a button). Once Gmail has been asked,
+  the bar says "on its way": `u` and a second "send now" do nothing, so an email can't go out twice and can't come
+  back as a draft after it left.
 - The held email is in memory only. Edge cases (defaults):
-  - `⌘Q` during a hold asks: send now and quit, or cancel the quit.
+  - `⌘Q` during a hold asks: send now and quit, or cancel the quit. If the hold ends while it asks, the app quits;
+    if the email is already on its way, it quits when Gmail has answered.
   - A crash during a hold sends nothing; the draft is still on disk, marked
     "send interrupted" on next launch.
   - If the data folder disappears during a hold, the countdown pauses and
@@ -1960,8 +1964,8 @@ OAuth client marked "for an AI-powered agent"; the app's own client (sync, sendi
 ## 41. The Mail look (user rules, 2026-12-22)
 
 A second look for people who aren't keyboard-first users. **Every feature and every key stays**; only the look
-changes. The Terminal look stays as a choice (⋯ menu, Settings → General), and the first launch with looks asks
-which one to use. The design has 48 screens, light and dark.
+changes. The Terminal look stays as a choice (Settings → General, ⌘K, View → Look, and the Mail look's ⋯ menu), and
+the first launch with looks asks which one to use. The design has 48 screens, light and dark.
 
 - **A normal Mac mail app, mouse first.** Every action is a visible button, a menu item or a right-click item.
   Keys are learnt the Gmail way: in tooltips ("Archive (e)"), the app's menus and the `?` sheet, not as key
@@ -2017,10 +2021,20 @@ which one to use. The design has 48 screens, light and dark.
   A preview doesn't listen for `mossmail send` signals (they are for the real app).
 - **Same behaviour in both looks.** Clicks, menu items and ⌘K commands send the same key through
   `AppModel.handle`. Example: ↩ in the 8:search field searches this Mac and ⇧↩ searches Gmail, in both looks.
-- **What the Mail look adds**: ⌘K command list (the current screen's actions, tabs, topics, look); app menus
-  Message / View / Go with the keys shown, items off when they don't apply or a field has the keys; a Session
-  Center on 7:sessions (it was a placeholder); a Settings window instead of the settings screen; a look picker
-  on the first launch.
+- **Both looks have everything** (user rule 2026-12-30): what one look can do, the other can too, in its own style.
+  The parts that came with the Mail look are in the Terminal look since then: the ⌘K command list (the current
+  screen's actions, tabs, topics, look), the app menus Message / View / Go with the keys shown (items off when they
+  don't apply or a field has the keys), 7:sessions, `v` in 8:search, and in Settings the look, the agent for new
+  sessions, the line width, the Google client and today's agent requests. The lists, order and keys are shared
+  (`MailPalette`, `MailSessionCenter`, `MailSearchPrefs`); only the drawing differs (`App/TerminalSessions.swift`,
+  `App/TerminalPalette.swift`). A new feature is built in both looks, text only and without drawings in the
+  Terminal look.
+- **Only in the Mail look, on purpose**: the topic list beside the open thread (⌃⌘S, the fading side), light colours,
+  the Settings window, the first-download card (the Terminal look shows the progress in the list), the look picker on
+  the first launch. The Terminal look is always dark and shows one screen at a time.
+- **Changing the look is never animated**: with an animation both looks are in the window for a moment and set its
+  title bar against each other, until AppKit gives up on the layout and the app quits (found 2026-12-30, before it
+  was released).
 - **Left out on purpose**: bold / italic / link buttons when writing (the email text has paragraphs, lists,
   quotes and code only); a "reason" on a deferral (none is stored); Initialize on the missing-folder screen (an
   unplugged disk leaves an empty folder at the same path; a new folder is made in Settings → General).
@@ -2063,7 +2077,7 @@ which one to use. The design has 48 screens, light and dark.
 The Mail look has a bar along the bottom of the window that shows the keys for what is in front of the user.
 
 - **Always shown**, with no setting to hide it.
-- **Mail look only.** The Terminal look already shows every hint in its own bottom bar and keeps it as is.
+- **Mail look only.** The Terminal look shows its hints in its own bottom bar.
 - **Hints only.** Status (fetching, counts, the agent) stays in the title bar.
 - **Not in Settings** (user answer 2026-12-24): the Settings window has no bar, and neither does the in-window
   Settings screen.

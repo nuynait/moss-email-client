@@ -367,7 +367,7 @@ struct MailMoreMenu: View {
                 ForEach(AppAppearance.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             Button(look.showList ? "Hide Topic List" : "Show Topic List") { withAnimation(MS.spring) { look.showList.toggle() } }
-            Button("Switch to the Terminal Look") { look.look = .terminal }
+            Button("Switch to the Terminal Look") { model.switchLook(to: .terminal) }
             Divider()
             Button("Settings…") { model.openSettings() }
         } label: {

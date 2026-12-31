@@ -3,7 +3,8 @@ import MossMailCore
 import SwiftUI
 
 // 7:sessions in the Mail look, the Session Center (DESIGN.md §6.5, §13, §41): every agent session the app runs, the
-// selected one's live terminal beside the list, and what can be done with it. Keys: AppModel.handleMailSessionsTab.
+// selected one's live terminal beside the list, and what can be done with it. Keys (both looks):
+// AppModel.handleMailSessionsTab. The Terminal look's screen is App/TerminalSessions.swift.
 
 /// The Session Center's selection and its message field, shared by the view and the keys.
 @MainActor
@@ -392,11 +393,18 @@ struct MailSessionMessageField: View {
     private func send() {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
-        if live { sessions.type(t, into: record) } else {
-            center.openedId = record.id
-            sessions.open(record, message: t)
-        }
+        AgentMessage.send(t, to: record, sessions: sessions, live: live)
         text = ""
+    }
+}
+
+/// The message line of 7:sessions, in both looks: typed into a running agent, or the stopped conversation goes on with it.
+@MainActor
+enum AgentMessage {
+    static func send(_ text: String, to record: AgentSessionRecord, sessions: AgentSessions, live: Bool) {
+        if live { sessions.type(text, into: record); return }
+        MailSessionCenter.shared.openedId = record.id
+        sessions.open(record, message: text)
     }
 }
 
@@ -533,7 +541,7 @@ extension AppModel {
     for the person's request.
     """
 
-    /// 7:sessions keys in the Mail look (the Terminal look keeps its placeholder). nil: not handled here.
+    /// 7:sessions keys, in both looks. nil: not handled here.
     func handleMailSessionsTab(chars: String, keyCode: UInt16, isReturn: Bool) -> Bool? {
         let list = mailSessionList
         let center = MailSessionCenter.shared

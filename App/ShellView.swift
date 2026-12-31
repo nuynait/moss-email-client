@@ -40,6 +40,7 @@ struct ShellView: View {
             }
         }
         .animation(.easeOut(duration: 0.16), value: model.showHelp)
+        .overlay { if model.paletteOpen { TerminalPaletteOverlay(palette: MailPalette.shared) } }
         .overlay { if let p = model.statusPicker { StatusPickerOverlay(picker: p) } }
         .overlay { if let p = model.deferPicker { DeferPickerOverlay(picker: p) } }
         .overlay { if let p = model.agentPicker { AgentPickerOverlay(picker: p) } }
@@ -88,7 +89,7 @@ struct ShellView: View {
             case 6: MailListView(title: "ALL MAIL")
             case 4: DraftsView()
             case 8: SearchResultsView(search: mail.gmailSearch)
-            default: TabPlaceholderView(tab: n)
+            default: TerminalSessionsView(sessions: mail.sessions, summaries: model.summaries)
             }
         case .settings: EmptyView()
         }
@@ -244,7 +245,7 @@ struct FetchStatus: View {
 
 /// Hints in a row, each in full: where the window is too narrow, the ones before the last are left out from the right
 /// (the last is `esc` or the search). `?` has them all.
-private struct HintRow: Layout {
+struct HintRow: Layout {
     let spacing: CGFloat
 
     /// How many from the start are shown before the last one, and the width of it all.
@@ -297,6 +298,7 @@ struct BottomBar: View {
                     .font(Theme.mono(12.5)).foregroundStyle(Theme.amberLight)
             }
             Text("│").foregroundStyle(Theme.separator)
+            KeyHint("⌘K", label: "commands")
             KeyHint("?", label: "help")
         }
         .padding(.horizontal, 10)
@@ -312,6 +314,8 @@ struct BottomBar: View {
             KeyHint("esc", label: "don't allow")
         } else if model.showHelp {
             HelpHints(help: model.help)
+        } else if model.paletteOpen {
+            KeyHint("↑", "↓", label: "move"); KeyHint("↩", label: "run"); KeyHint("esc", label: "close")
         } else if model.agentStep && (mail.accountState == .ready || mail.accountState == .filtersStep) && !isSettings {
             let access = model.agentAccess
             if access.signingIn { KeyHint("esc", label: "cancel sign-in") }
@@ -381,8 +385,8 @@ struct BottomBar: View {
         if mail.isStalled && !mail.bannerHidden {
             KeyHint("⌘R", label: "retry now"); KeyHint("esc", label: "hide banner")
         }
-        if model.send.isHolding, !isDraft {
-            KeyHint("u", label: "undo send → draft")
+        if model.send.canUndo, !isDraft {
+            KeyHint("u", label: "undo send → draft"); KeyHint("⌘⇧↩", label: "send now")
         }
         switch model.screen {
         case .draft where model.vimEditing:
@@ -410,7 +414,7 @@ struct BottomBar: View {
         case .tab(8):
             KeyHint("/", label: "edit search"); KeyHint(".", label: "stop")
             KeyHint("j", "k", label: "move"); KeyHint("↩", label: "open / download"); KeyHint("x", label: "select")
-            KeyHint("D", label: "download"); KeyHint("f", label: "filtered-out mail"); KeyHint("[", "]", label: "history"); KeyHint("esc", label: "back")
+            KeyHint("D", label: "download"); KeyHint("v", label: "where"); KeyHint("f", label: "filtered-out mail"); KeyHint("[", "]", label: "history"); KeyHint("esc", label: "back")
         case .tab(let n) where AppModel.mailbox(forTab: n) != nil && model.groupView != nil:
             KeyHint("j", "k", label: "thread"); KeyHint("o", label: "open"); KeyHint("L", label: "track")
             KeyHint("t", label: "status"); KeyHint("d", label: "defer")
@@ -439,32 +443,12 @@ struct BottomBar: View {
                 KeyHint("⇧S", label: "summarize"); KeyHint("l", label: "link related"); KeyHint("/", label: "search")
                 if n == 9 { KeyHint("v", label: "done · cancelled") }
             }
+        case .tab(7):
+            KeyHint("j", "k", label: "session"); KeyHint("↩", label: "thread"); KeyHint("t", label: "terminal"); KeyHint("i", label: "tell the agent")
+            KeyHint("n", label: "new"); KeyHint("s", label: "stop"); KeyHint("x", label: "delete"); KeyHint("⇧X", label: "stop all")
         default:
-            KeyHint("1", "8", label: "tabs")
+            KeyHint("1", "9", label: "tabs")
         }
-    }
-}
-
-/// Tabs whose screens arrive in later phases.
-struct TabPlaceholderView: View {
-    let tab: Int
-
-    private static let arrives: [Int: String] = [
-        3: "reply deadlines arrive in phase 4",
-        7: "the Session Center arrives in phase 6",
-    ]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 14) {
-                Text(AppModel.tabNames[tab - 1].uppercased())
-                    .font(Theme.mono(15, .semibold)).foregroundStyle(Theme.amber)
-                Text(Self.arrives[tab] ?? "").font(Theme.mono(13)).foregroundStyle(Theme.dimmer)
-            }
-            Spacer()
-        }
-        .padding(.horizontal, 20).padding(.top, 18)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

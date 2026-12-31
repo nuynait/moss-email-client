@@ -279,6 +279,8 @@ final class SendController: ObservableObject {
         var track: Bool?
         /// Seconds of hold left; it stops counting while the data folder is missing.
         var remaining: Double
+        /// Gmail has been asked to send it: too late to undo, and a second "send now" must not send it twice.
+        var leaving = false
     }
 
     struct Stamp: Equatable {
@@ -298,7 +300,10 @@ final class SendController: ObservableObject {
 
     init(mail: MailController) { self.mail = mail }
 
+    /// An email waits in its hold or is on its way.
     var isHolding: Bool { hold != nil }
+    /// It still waits: `u` calls it back, ⌘⇧↩ sends it now.
+    var canUndo: Bool { hold.map { !$0.leaving } ?? false }
 
     func start(draftId: String, track: Bool? = nil) {
         guard hold == nil, let drafts = mail.drafts, let r = drafts.load(draftId) else { return }
@@ -324,7 +329,7 @@ final class SendController: ObservableObject {
 
     /// `u` during the hold: back to the draft.
     func cancel() {
-        guard let h = hold else { return }
+        guard let h = hold, !h.leaving else { return }
         task?.cancel()
         task = nil
         hold = nil
@@ -346,14 +351,16 @@ final class SendController: ObservableObject {
     }
     #endif
 
-    /// ⌘Q during a hold: "send now and quit".
+    /// ⌘⇧↩ and "Send now", and ⌘Q during a hold: "send now and quit".
     func sendNow() {
+        guard canUndo else { return }
         task?.cancel()
         task = Task { [weak self] in await self?.sendHeld() }
     }
 
     private func sendHeld() async {
-        guard let h = hold else { return }
+        guard let h = hold, !h.leaving else { return }
+        hold?.leaving = true
         do {
             _ = try await mail.send(draftId: h.draftId, track: h.track)
             hold = nil

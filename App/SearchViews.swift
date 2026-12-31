@@ -6,6 +6,7 @@ struct SearchResultsView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var mail: MailController
     @ObservedObject var search: GmailSearchController
+    @ObservedObject private var prefs = MailSearchPrefs.shared
     @StateObject private var tail = ScrollTail()
 
     var body: some View {
@@ -35,7 +36,7 @@ struct SearchResultsView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            ForEach(s.results) { r in
+                            ForEach(model.mailSearchOrder) { r in
                                 ResultRow(result: r, selected: r.id == search.selectedId, marked: search.marked.contains(r.id),
                                           tracked: mail.isTracked(labels: r.labels))
                                     .id(r.id)
@@ -85,6 +86,7 @@ struct SearchResultsView: View {
                 }
             }
             Spacer()
+            if s != nil { KeyHint("v", label: prefs.scope.title.lowercased()).fixedSize() }
             SearchFilteredHint(filters: mail.filters, search: search)
             if !search.history.isEmpty {
                 KeyHint("[", label: "older")
@@ -92,6 +94,7 @@ struct SearchResultsView: View {
                 KeyHint("]", label: "newer")
             }
         }
+        .lineLimit(1)
         .padding(.horizontal, 20).frame(height: 50)
     }
 
@@ -208,7 +211,7 @@ struct GmailSearchField: View {
                 KeyHint("/", label: "edit").font(Theme.mono(12)).fixedSize()
             }
         }
-        .padding(.horizontal, 10).frame(width: 460, height: 30)
+        .padding(.horizontal, 10).frame(minWidth: 240, maxWidth: 460).frame(height: 30)
         .overlay(Rectangle().stroke(focused ? Theme.amber.opacity(0.7) : Theme.border, lineWidth: 1))
         .onAppear { if search.draft.isEmpty { search.draft = search.current?.query ?? "" } }
         .refocus($focused, on: search.focusTick, blur: search.blurTick)

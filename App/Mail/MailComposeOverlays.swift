@@ -913,7 +913,7 @@ struct MailSendToast: View {
                     .frame(width: 32, height: 32).background(Circle().fill(MS.selBg))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Sending “\(h.subject)”").font(MS.font(13, .semibold)).foregroundStyle(MS.ink).lineLimit(1)
-                    Text("\(people.isEmpty ? h.recipients : people) · in \(left) second\(left == 1 ? "" : "s")")
+                    Text("\(people.isEmpty ? h.recipients : people) · \(h.leaving ? "on its way" : "in \(left) second\(left == 1 ? "" : "s")")")
                         .font(MS.small).foregroundStyle(MS.muted).lineLimit(1)
                         .contentTransition(.numericText(countsDown: true))
                         .animation(MS.quick, value: left)
@@ -922,11 +922,13 @@ struct MailSendToast: View {
                 if h.track == true {
                     Image(systemName: "bookmark.fill").font(MS.font(11)).foregroundStyle(MS.accent).help("Tracked after sending")
                 }
-                MButton("Undo", icon: "arrow.uturn.backward", help: "Undo · back to the draft (u)") {
-                    if preview.hold != nil { preview.hold = nil } else { send.cancel() }
-                }
-                MButton("Send now", kind: .ghost, help: "Send without waiting") {
-                    if preview.hold != nil { preview.hold = nil; preview.stamp = .init(subject: h.subject, at: Date()) } else { send.sendNow() }
+                if !h.leaving {
+                    MButton("Undo", icon: "arrow.uturn.backward", help: "Undo · back to the draft (u)") {
+                        if preview.hold != nil { preview.hold = nil } else { send.cancel() }
+                    }
+                    MButton("Send now", kind: .ghost, help: "Send without waiting (⌘⇧↩)") {
+                        if preview.hold != nil { preview.hold = nil; preview.stamp = .init(subject: h.subject, at: Date()) } else { send.sendNow() }
+                    }
                 }
             }
             .padding(.horizontal, 14).padding(.vertical, 12)

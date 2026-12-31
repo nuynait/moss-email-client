@@ -199,14 +199,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return .terminateLater
         }
         guard model.send.isHolding else { return .terminateNow }
+        // Already on its way: the app quits when Gmail has answered.
+        guard model.send.canUndo else { return quitAfterSend() }
         let alert = NSAlert()
         alert.messageText = "An email is waiting to send"
         alert.informativeText = "It is in its 10 second hold. Send it now and quit, or stay in MOSS Mail."
         alert.addButton(withTitle: "Send Now and Quit")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
-        model.send.quitAfterSend = { sent in NSApp.reply(toApplicationShouldTerminate: sent) }
+        // The hold can end while the question is open.
+        guard model.send.isHolding else { return .terminateNow }
+        let reply = quitAfterSend()
         model.send.sendNow()
+        return reply
+    }
+
+    private func quitAfterSend() -> NSApplication.TerminateReply {
+        model.send.quitAfterSend = { sent in NSApp.reply(toApplicationShouldTerminate: sent) }
         return .terminateLater
     }
 }

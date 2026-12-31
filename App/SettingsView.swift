@@ -75,7 +75,6 @@ struct SettingsView: View {
             case .diagnostics: DiagnosticsPanel()
             case .signatures: SignaturesPanel()
             case .editor: editorPanel
-            default: later
             }
         }
         .background(Theme.background)
@@ -95,6 +94,14 @@ struct SettingsView: View {
                     KeyCap("b"); Text("back up").foregroundStyle(Theme.text)
                 }
                 Text("one folder with your mail, drafts, follow-ups, sessions, settings and sign-in · MOSS Mail restarts to open another one")
+                    .foregroundStyle(Theme.dimmer)
+            }
+            row(.look, "Look") {
+                HStack(spacing: 12) {
+                    PathBox("Terminal")
+                    KeyCap("↩"); Text("switch to the Mail look").foregroundStyle(Theme.text)
+                }
+                Text("Mail: buttons, menus and the mouse, light or dark · Terminal: text and keys, always dark · the keys are the same in both")
                     .foregroundStyle(Theme.dimmer)
             }
             row(.replyWindow, "Reply window") {
@@ -308,6 +315,7 @@ struct SettingsView: View {
                     Text("\(Int(mail.budget.available)) of \(Int(mail.budget.capacity)) units · \(mail.budget.inFlight) in flight")
                         .foregroundStyle(Theme.text)
                 }
+                googleClient(a)
                 AgentAccessPanel(access: model.agentAccess, showSetupKeys: false)
                     .padding(14).overlay(Rectangle().stroke(Theme.border, lineWidth: 1))
                 HStack(spacing: 10) {
@@ -330,13 +338,49 @@ struct SettingsView: View {
         .font(Theme.mono(13.5)).padding(18)
     }
 
+    /// The OAuth client the account signed in with, and what this Mac's agents asked Google today.
+    @ViewBuilder private func googleClient(_ a: AccountRecord) -> some View {
+        let path = a.googleClient.resolvedPath
+        let own = path == a.googleClient.path
+        HStack(spacing: 10) {
+            Text("Google client").foregroundStyle(Theme.faint).frame(width: 140, alignment: .leading)
+            Text(path == nil ? "no client file" : own ? "clients/\((a.googleClient.path as NSString).lastPathComponent)" : "built into MOSS Mail")
+                .foregroundStyle(Theme.text)
+            Text((a.googleClient == .workspace ? "Google Workspace" : "personal Gmail") + " · desktop app client").foregroundStyle(Theme.dimmer)
+            if own {
+                KeyCap("f"); Text("show in Finder").foregroundStyle(Theme.amber)
+            }
+        }
+        if model.agentAccess.signedIn { AgentRequestsLine(access: model.agentAccess) }
+    }
+
+    /// Its own view: the count changes while agents read, and only this line is drawn again.
+    private struct AgentRequestsLine: View {
+        @ObservedObject var access: AgentAccess
+        var body: some View {
+            HStack(spacing: 10) {
+                Text("agents today").foregroundStyle(Theme.faint).frame(width: 140, alignment: .leading)
+                Text(AgentUsageMeter.line(access.usage)).foregroundStyle(access.usage.limitReached ? Theme.red : Theme.text)
+                Text("Google allows 5,000 a day · resets \(Format.clock(AgentUsage.nextReset()))").foregroundStyle(Theme.dimmer)
+            }
+        }
+    }
+
     // MARK: sessions
 
     private var sessionsPanel: some View {
         let choice = SummarySettings.choice
         let threadSessions = model.mail.sessions.sessions.filter { $0.kind == .thread }
         return VStack(alignment: .leading, spacing: 0) {
-            sessionRow(0, "Summary agent") {
+            sessionRow(.newSessions, "New sessions") {
+                HStack(spacing: 12) {
+                    PathBox(SummarySettings.label(AgentCatalog.defaultChoice(for: AgentCatalog.lastAgent)))
+                    KeyCap("↩"); Text("change").foregroundStyle(Theme.dimmer)
+                }
+                Text("the agent, model and effort the picker starts on · every new session still asks")
+                    .foregroundStyle(Theme.dimmer)
+            }
+            sessionRow(.summaryAgent, "Summary agent") {
                 HStack(spacing: 12) {
                     PathBox(SummarySettings.label(choice))
                     KeyCap("↩"); Text("change").foregroundStyle(Theme.dimmer)
@@ -344,7 +388,7 @@ struct SettingsView: View {
                 Text("starts a thread's session when it needs a summary and has none · a thread's own session is always reused")
                     .foregroundStyle(Theme.dimmer)
             }
-            sessionRow(1, "Topic summaries") {
+            sessionRow(.topicSummaries, "Topic summaries") {
                 HStack(spacing: 12) {
                     Text(SummarySettings.auto ? "on" : "off").font(Theme.mono(14, .semibold))
                         .foregroundStyle(SummarySettings.auto ? Theme.green : Theme.dim)
@@ -353,7 +397,7 @@ struct SettingsView: View {
                 Text("automatic: a tracked topic that gets a new response is summarized · ⇧S on the list summarizes any topic")
                     .foregroundStyle(Theme.dimmer)
             }
-            sessionRow(2, "Message summaries") {
+            sessionRow(.messageSummaries, "Message summaries") {
                 HStack(spacing: 12) {
                     Text(SummarySettings.autoMessages ? "on" : "off").font(Theme.mono(14, .semibold))
                         .foregroundStyle(SummarySettings.autoMessages ? Theme.green : Theme.dim)
@@ -362,7 +406,7 @@ struct SettingsView: View {
                 Text("automatic: each new email from others in a tracked topic gets its own summary, queued in the topic's session · ⇧S in a thread summarizes the selected message")
                     .foregroundStyle(Theme.dimmer)
             }
-            sessionRow(3, "Thread sessions") {
+            sessionRow(.threadSessions, "Thread sessions") {
                 let running = threadSessions.filter(model.mail.sessions.isLive).count
                 let writing = model.summaries.writingCount
                 HStack(spacing: 12) {
@@ -394,7 +438,7 @@ struct SettingsView: View {
         .font(Theme.mono(13))
     }
 
-    private func sessionRow<C: View>(_ i: Int, _ title: String, @ViewBuilder _ content: () -> C) -> some View {
+    private func sessionRow<C: View>(_ i: AppModel.SessionsRow, _ title: String, @ViewBuilder _ content: () -> C) -> some View {
         let on = model.sessionsRow == i
         return VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 0) {
@@ -418,24 +462,23 @@ struct SettingsView: View {
     private var editorPanel: some View {
         let s = AppSettings.load()
         return VStack(alignment: .leading, spacing: 0) {
-            editorRow(0, "Keep versions", value: "\(s.keepVersions) per draft", keys: [("-", "fewer"), ("+", "more")],
+            editorRow(.lineWidth, "Line width", value: "\(s.wrapWidth) characters", keys: [("-", "narrower"), ("+", "wider")],
+                      "where the guide in the plain editor and Vim's hard wrap are · 50 to 120 · on screen only, the email keeps one line per paragraph")
+            editorRow(.keepVersions, "Keep versions", value: "\(s.keepVersions) per draft", keys: [("-", "fewer"), ("+", "more")],
                       "each time you leave a draft or press ⌘S, and each agent edit, is one version (v1, v2, …) · past this many the oldest goes · sending or deleting a draft removes all its versions")
-            editorRow(1, "Vim editing", value: s.vimEditing ? "on" : "off", keys: [("space", "toggle")],
+            editorRow(.vim, "Vim editing", value: s.vimEditing ? "on" : "off", keys: [("space", "toggle")],
                       "⌘E in a draft opens its text in Vim, the app's own copy · your own Vim or Neovim and its settings are not touched")
             if s.vimEditing {
-                editorRow(2, "Vim: wrap on open", value: s.wrapOnOpen ? "on" : "off", keys: [("space", "toggle")],
+                editorRow(.wrapOnOpen, "Vim: wrap on open", value: s.wrapOnOpen ? "on" : "off", keys: [("space", "toggle")],
                           "the text opens hard-wrapped at column \(s.wrapWidth); each break it adds ends in a space")
-                editorRow(3, "Vim: join on save", value: s.joinOnSave ? "on" : "off", keys: [("space", "toggle")],
+                editorRow(.joinOnSave, "Vim: join on save", value: s.joinOnSave ? "on" : "off", keys: [("space", "toggle")],
                           "the breaks marked with a trailing space are joined back on :w / :wq, so the draft is soft-wrapped again · lines you ended with ↩ stay")
             }
-            Text("The plain editor wraps lines at the guide (column \(s.wrapWidth)) on screen only; the email keeps one line per paragraph.")
-                .font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
-                .padding(.horizontal, 18).padding(.vertical, 14)
         }
         .font(Theme.mono(13))
     }
 
-    private func editorRow(_ i: Int, _ title: String, value: String, keys: [(String, String)], _ detail: String) -> some View {
+    private func editorRow(_ i: AppModel.EditorRow, _ title: String, value: String, keys: [(String, String)], _ detail: String) -> some View {
         let selected = model.editorRow == i
         return VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 0) {
@@ -509,20 +552,6 @@ struct SettingsView: View {
             .onTapGesture { model.notificationsRow = i }
             Rectangle().fill(Theme.rowBorder).frame(height: 1)
         }
-    }
-
-    // MARK: later tabs
-
-    private var later: some View {
-        let text: String
-        switch model.settingsTab {
-        case .account: text = "Signed-in account, sign out, the tracking label · arrives with sign-in in phase 2"
-        case .sessions: text = "Default agent, model and effort, max concurrent sessions, auto-summary · phase 6"
-        case .editor: text = "Wrap width 72, hard wrap on open, join on save, Neovim path · phase 3"
-        case .notifications: text = "Draft ready, session needs you, new tracked reply, overdue, not fetching · phase 4"
-        case .general, .integrations, .signatures, .mailFilters, .diagnostics: text = ""
-        }
-        return Text(text).font(Theme.mono(13)).foregroundStyle(Theme.dimmer).padding(18)
     }
 }
 

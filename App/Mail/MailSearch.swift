@@ -4,9 +4,10 @@ import SwiftUI
 
 // 8:search in the Mail look (DESIGN.md §23.1, §23.10, §41): a Gmail keyword search with the last 10 searches,
 // results grouped into mail already on this Mac and mail only in Gmail. Gmail's own search runs with the app's sign-in;
-// no agent is involved. Keys: the shared 8:search keys, plus AppModel.handleMailSearchTab for the grouped order.
+// no agent is involved. Keys: the shared 8:search keys, plus AppModel.handleMailSearchTab for the grouped order (both
+// looks).
 
-/// Which results the Mail look shows (`v` cycles), shared by the view and the keys.
+/// Which results 8:search shows (`v` cycles), shared by both looks and the keys.
 @MainActor
 final class MailSearchPrefs: ObservableObject {
     static let shared = MailSearchPrefs()
@@ -432,7 +433,7 @@ enum MailSearchHighlight {
 // MARK: actions and keys
 
 extension AppModel {
-    /// The results in the order the Mail look shows them: on this Mac, then in Gmail, within the chosen scope.
+    /// The results in the order both looks show them: on this Mac, then in Gmail, within the chosen scope.
     var mailSearchOrder: [GmailSearchController.Result] {
         let results = mail.gmailSearch.current?.results ?? []
         switch MailSearchPrefs.shared.scope {
@@ -453,7 +454,7 @@ extension AppModel {
         }
     }
 
-    /// 8:search keys in the Mail look that differ: the grouped order for moving, `v` for the scope. nil: the shared
+    /// 8:search keys that come before the shared ones: the grouped order for moving, `v` for the scope. nil: the shared
     /// 8:search keys handle it.
     func handleMailSearchTab(chars: String, keyCode: UInt16) -> Bool? {
         let s = mail.gmailSearch

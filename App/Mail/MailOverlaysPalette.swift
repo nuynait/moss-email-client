@@ -2,7 +2,7 @@ import AppKit
 import MossMailCore
 import SwiftUI
 
-// ⌘K, the Mail look's command list: every action that makes sense on the screen it was opened from, the tabs, the
+// ⌘K, the command list (this is the Mail look's; App/TerminalPalette.swift draws the same list in the Terminal look): every action that makes sense on the screen it was opened from, the tabs, the
 // app's settings, and topics whose subject or sender matches what is typed. It takes every key while open, as the
 // help sheet does: typing filters, ↑ ↓ (⌃N ⌃P, tab) move, ↩ runs, esc or ⌘K closes. An action runs its key
 // through AppModel.handle, so it does exactly what the key does.
@@ -192,6 +192,10 @@ final class MailPalette: ObservableObject {
             key(m.filteredShown ? "Hide filtered-out mail" : "Show filtered-out mail", "line.3.horizontal.decrease.circle", "f", .actions,
                 "gmail filter robots not downloaded skipped")
         }
+        if m.send.canUndo {
+            key("Undo the send", "arrow.uturn.backward", "u", .actions, "cancel stop back draft")
+            key("Send now", "paperplane", "⌘⇧↩", .actions, "without waiting")
+        }
         if ready {
             switch m.screen {
             case .thread(let id, _):
@@ -218,6 +222,7 @@ final class MailPalette: ObservableObject {
                         key(m.isTracked(id) ? "Stop tracking" : "Track", m.isTracked(id) ? "bookmark.slash" : "bookmark", "L", .actions, "label follow")
                         if m.isTracked(id) { key("Defer…", "clock", "d", .actions, "snooze later wait") }
                         key("Summarize the topic", "sparkle", "S", .actions, "agent summary ai")
+                        key("Mark the whole topic as read", "envelope.open", "I", .actions, "seen")
                     }
                     key("Select", "checkmark.circle", "x", .actions, "mark check")
                 }
@@ -262,19 +267,23 @@ final class MailPalette: ObservableObject {
         for path in m.otherLibraries {
             act("library:\(path)", "Open library: \(path)", "folder", .app, "recent data folder switch") { [weak m] in m?.openRecentLibrary(path) }
         }
-        act("list", m.look.showList ? "Hide the topic list" : "Show the topic list", "sidebar.left", key: "⌃⌘S", .app, "sidebar split") { [weak m] in
-            guard let m else { return }
-            withAnimation(MS.spring) { m.look.showList.toggle() }
+        if m.look.isMail {
+            act("list", m.look.showList ? "Hide the topic list" : "Show the topic list", "sidebar.left", key: "⌃⌘S", .app, "sidebar split") { [weak m] in
+                guard let m else { return }
+                withAnimation(MS.spring) { m.look.showList.toggle() }
+            }
+            act("fade", "Fade the side without the keys", "rectangle.lefthalf.inset.filled", .app, "dim focus split list thread",
+                checked: m.look.dimInactiveSide) { [weak m] in
+                m?.look.dimInactiveSide.toggle()
+            }
+            for a in AppAppearance.allCases {
+                act("appearance:\(a.rawValue)", "Appearance: \(a.title)", a == .dark ? "moon" : (a == .light ? "sun.max" : "circle.lefthalf.filled"),
+                    .app, "theme dark light mode color", checked: m.look.appearance == a) { [weak m] in m?.look.appearance = a }
+            }
+            act("terminal", "Switch to the Terminal look", "terminal", .app, "keyboard classic") { [weak m] in m?.switchLook(to: .terminal) }
+        } else {
+            act("mailLook", "Switch to the Mail look", "envelope", .app, "friendly buttons light") { [weak m] in m?.switchLook(to: .mail) }
         }
-        act("fade", "Fade the side without the keys", "rectangle.lefthalf.inset.filled", .app, "dim focus split list thread",
-            checked: m.look.dimInactiveSide) { [weak m] in
-            m?.look.dimInactiveSide.toggle()
-        }
-        for a in AppAppearance.allCases {
-            act("appearance:\(a.rawValue)", "Appearance: \(a.title)", a == .dark ? "moon" : (a == .light ? "sun.max" : "circle.lefthalf.filled"),
-                .app, "theme dark light mode color", checked: m.look.appearance == a) { [weak m] in m?.look.appearance = a }
-        }
-        act("terminal", "Switch to the Terminal look", "terminal", .app, "keyboard classic") { [weak m] in m?.look.look = .terminal }
         return out
     }
 

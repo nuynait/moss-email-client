@@ -1341,11 +1341,15 @@ extension AppModel {
         mail.notice = agentAccess.signedIn ? "agent access is on · agents use mossmail gmail" : "agent access skipped · Settings → Account sets it up later"
     }
 
-    /// Mail-look keys that come before everything else: the look picker and the first-download card take every key
-    /// while shown; a missing data folder takes `↩`; the Session Center's message field leaves on `esc`. nil: not
-    /// handled here.
+    /// Keys that come before everything else: the message field of 7:sessions leaves on `esc` (both looks); the look
+    /// picker and the first-download card take every key while shown (Mail look). nil: not handled here.
     func mailEarlyKeys(chars: String, keyCode: UInt16, flags: NSEvent.ModifierFlags, isEscape: Bool, isReturn: Bool,
                        inText: Bool) -> Bool? {
+        if !flags.contains(.command), inText, isEscape, case .tab(7) = screen {
+            MailSessionCenter.shared.messageBlurTick += 1
+            NSApp.keyWindow?.makeFirstResponder(nil)
+            return true
+        }
         guard look.isMail, !flags.contains(.command) else { return nil }
         let flow = MailSetupFlow.shared
         if look.look == nil {
@@ -1369,11 +1373,6 @@ extension AppModel {
             if chars == "?" { openHelp() }
             if chars == "h" { GuideWindow.open(self, "first-download") }
             if chars == "l" { LoginItem.shared.toggle() }
-            return true
-        }
-        if inText, isEscape, case .tab(7) = screen {
-            MailSessionCenter.shared.messageBlurTick += 1
-            NSApp.keyWindow?.makeFirstResponder(nil)
             return true
         }
         // The client step's keys also pick the matching way, so its card opens (the key still does its job).

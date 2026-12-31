@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		060D1692EC266472706AD5B0 /* TerminalPalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = 608F1B0E9A0AEB89B3ACE785 /* TerminalPalette.swift */; };
 		08633967E7D1E2EE42FE05BA /* MossMailCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5B7DF4EF8C631886576CA8F2 /* MossMailCore */; };
 		09E6060041FE987B781FC1F6 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = C134697EDE6A785CE6D596B8 /* SwiftTerm */; };
 		0E5E2A0FC0BD98D6F6193E6B /* MailComposeOverlays.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FECDDEFB88F9B615C4E2CA8 /* MailComposeOverlays.swift */; };
@@ -63,6 +64,7 @@
 		79CDFA056C54B3B2F22A1368 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1396F6744DFB63C38A856F07 /* SettingsView.swift */; };
 		7B5C6856C84E6E515BC18CDD /* MailComposeEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 132264C0CAF5FA7BD98C4F49 /* MailComposeEditor.swift */; };
 		7F728590E0141F03238B29EB /* Integrations.swift in Sources */ = {isa = PBXBuildFile; fileRef = A293E72DCEBBE6930D8EDF40 /* Integrations.swift */; };
+		8126E4DCD9C48773302C6702 /* TerminalSessions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 882EE1EA08506F776C81F3B2 /* TerminalSessions.swift */; };
 		8708CE0C29D8F3652F322811 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7689889DA544EB44BC37C8FB /* Library.swift */; };
 		8AED01228B7755ECCFE1C73D /* AccountViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2EE4202BB67831E0E9A1EBA /* AccountViews.swift */; };
 		8F7BA5F3AAE9AAE0D6117F5E /* MailStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECEAB6D33AC270CC10DB66A8 /* MailStyle.swift */; };
@@ -168,6 +170,7 @@
 		596E992E8E6AD498C5271C6F /* MailCompose.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MailCompose.swift; sourceTree = "<group>"; };
 		597B6EC02DD4E3E033C8FCD0 /* MailComposeDrafts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MailComposeDrafts.swift; sourceTree = "<group>"; };
 		5A820A9C25B5881588EE6A3D /* MailSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MailSettings.swift; sourceTree = "<group>"; };
+		608F1B0E9A0AEB89B3ACE785 /* TerminalPalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalPalette.swift; sourceTree = "<group>"; };
 		62C5F7057F12BB29AA0E812A /* SignaturesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignaturesView.swift; sourceTree = "<group>"; };
 		660135E39B54515A3992C75F /* MailSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MailSetup.swift; sourceTree = "<group>"; };
 		6C5B531089839169305CDB6C /* MossMail.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MossMail.entitlements; sourceTree = "<group>"; };
@@ -185,6 +188,7 @@
 		77D5964CBAD5A34F000002AC /* ComposeViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposeViews.swift; sourceTree = "<group>"; };
 		798259DF976B0AA55F6E9336 /* AgentCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentCatalog.swift; sourceTree = "<group>"; };
 		86C58DFB42320DF630AAA924 /* TrackingViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackingViews.swift; sourceTree = "<group>"; };
+		882EE1EA08506F776C81F3B2 /* TerminalSessions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSessions.swift; sourceTree = "<group>"; };
 		90014BDAD50E8E4228643583 /* AgentPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentPane.swift; sourceTree = "<group>"; };
 		90E7E2D7C045A5C8F0D7F6E3 /* MailMenus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MailMenus.swift; sourceTree = "<group>"; };
 		9115958DE64A0976D2BE5060 /* Updates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Updates.swift; sourceTree = "<group>"; };
@@ -311,6 +315,8 @@
 				347DC4DCCD3EB496BD90909B /* ShellView.swift */,
 				62C5F7057F12BB29AA0E812A /* SignaturesView.swift */,
 				AE28BBF51C0D3DB95380D906 /* SignOut.swift */,
+				608F1B0E9A0AEB89B3ACE785 /* TerminalPalette.swift */,
+				882EE1EA08506F776C81F3B2 /* TerminalSessions.swift */,
 				FE04C1AB6ADDE7327EC8269F /* Theme.swift */,
 				0E72DDB16F8B302871346C84 /* ThreadView.swift */,
 				B466C553A6A097A15555A878 /* Tracking.swift */,
@@ -652,6 +658,8 @@
 				5E1D01AD5AB1B5F899A2CEB0 /* ShellView.swift in Sources */,
 				97202B348D6E51C8E36ABABC /* SignOut.swift in Sources */,
 				B6AD3D5D146D95C2D73B8A8D /* SignaturesView.swift in Sources */,
+				060D1692EC266472706AD5B0 /* TerminalPalette.swift in Sources */,
+				8126E4DCD9C48773302C6702 /* TerminalSessions.swift in Sources */,
 				90DF3759D6AF1D627229F9DD /* Theme.swift in Sources */,
 				48842B2291548D3B8638F285 /* ThreadView.swift in Sources */,
 				3D0DE79ACE4F6E7FFE0A78A2 /* Tracking.swift in Sources */,

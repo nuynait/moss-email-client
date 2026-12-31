@@ -170,6 +170,7 @@ extension AppModel {
         case ("d", false): if let id { openDeferPicker(id) }
         case ("e", false): if let id { archiveTracked(id) }
         case ("s", true): summarize(g.gid)
+        case ("i", true): markTopicRead(g.gid)
         case ("l", false):
             groupView = nil
             startLink(g.gid)

@@ -62,7 +62,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Rows of Settings → General, in keyboard order.
-    enum GeneralRow: Int, CaseIterable { case dataFolder, replyWindow, fetchInterval, menuBar, openAtLogin, updates }
+    enum GeneralRow: Int, CaseIterable { case dataFolder, look, replyWindow, fetchInterval, menuBar, openAtLogin, updates }
 
     static let tabNames = ["inbox", "tracked", "waiting", "drafts", "sent", "all", "sessions", "search", "finished"]
     /// 9:finished shows Done or Cancelled (`v` switches).
@@ -80,7 +80,10 @@ final class AppModel: ObservableObject {
     @Published var generalRow: GeneralRow = .dataFolder
     /// Settings → Notifications: 0 tracked replies, 1 wait for the summary, 2 replies in any thread, 3 every email.
     @Published var notificationsRow = 0
-    @Published var editorRow = 0
+    /// Rows of Settings → Editor and Settings → Sessions, in keyboard order.
+    enum EditorRow: Int, CaseIterable { case lineWidth, keepVersions, vim, wrapOnOpen, joinOnSave }
+    enum SessionsRow: Int, CaseIterable { case newSessions, summaryAgent, topicSummaries, messageSummaries, threadSessions }
+    @Published var editorRow: EditorRow = .lineWidth
     /// Settings → Integrations: 0 the CLI, then one row per agent (AgentSkillInstall.targets).
     @Published var integrationsRow = 0
     @Published var integrationsRevision = 0
@@ -224,8 +227,7 @@ final class AppModel: ObservableObject {
             tracking.refresh()
         }
     }
-    /// Settings → Sessions: 0 summary agent, 1 automatic summaries, 2 thread sessions.
-    @Published var sessionsRow = 0
+    @Published var sessionsRow: SessionsRow = .newSessions
     /// Settings → Sessions `x`: asking whether to stop every running thread session (`y` stops them).
     @Published var stopAllArmed = false
     /// `t` and `d` on a tracked thread (DESIGN.md §26).
@@ -289,7 +291,7 @@ final class AppModel: ObservableObject {
     private var leavingAgreed = false
     /// The window's look (Mail or Terminal), appearance and the Mail look's layout (DESIGN.md §41).
     let look = LookPrefs()
-    /// ⌘K: the command list (Mail look).
+    /// ⌘K: the command list.
     @Published var paletteOpen = false
     /// The list tab to return to from `8:search`.
     var lastListTab = 1
@@ -555,7 +557,7 @@ final class AppModel: ObservableObject {
         // -startScreen <1…8> once mail is ready: through goTab, so the tab's mailbox and filter load.
         if let n = Int(d.string(forKey: "startScreen") ?? ""), (1...9).contains(n) { goTab(n) }
         // Tests: -startStopAll YES shows the stop-all question in Settings → Sessions (no key needed to see it).
-        if d.bool(forKey: "startStopAll") { openSettings(); settingsTab = .sessions; sessionsRow = 3; stopAllArmed = true }
+        if d.bool(forKey: "startStopAll") { openSettings(); settingsTab = .sessions; sessionsRow = .threadSessions; stopAllArmed = true }
         // Tests: -startConfirm <draft id> opens the send confirm for it (nothing is sent without ↩);
         // -startConfirmToggle YES then flips the moss label once, as ⇧L does.
         if let id = d.string(forKey: "startConfirm") {
@@ -798,6 +800,7 @@ final class AppModel: ObservableObject {
     /// The bottom bar's mode badge.
     var mode: (String, Color) {
         if showHelp { return ("HELP", Theme.amber) }
+        if paletteOpen { return ("COMMANDS", Theme.amber) }
         if confirm != nil { return ("CONFIRM", Theme.amber) }
         if deleteDraft != nil { return ("DELETE", Theme.red) }
         if case .settings = screen { return ("SETTINGS", Theme.amber) }
@@ -855,6 +858,26 @@ final class AppModel: ObservableObject {
         threadVM = nil
         showHelp = false
         showMainWindow()
+    }
+
+    /// Settings → General, ⌘K and View → Look, in both looks. The Terminal look's Settings are a screen and the Mail
+    /// look's a window, so each closes its own first.
+    func switchLook(to new: AppLook) {
+        guard look.current != new else { return }
+        closeSettings()
+        AppLog.info("look", new.rawValue)
+        // Never animated: both looks would be in the window for a moment and set its title bar against each other, until
+        // AppKit gives up on the layout and the app quits (2026-12-30).
+        look.look = new
+        mail.notice = new == .mail ? "the Mail look · Settings → General switches back" : "the Terminal look · Settings → General switches back"
+    }
+
+    /// Every thread of a parent topic is read.
+    func markTopicRead(_ gid: String) {
+        let unread = groups.children(gid).filter(\.unread)
+        guard !unread.isEmpty else { mail.notice = "every thread of this topic is read already"; return }
+        for k in unread { mail.setUnread(false, k.id) }
+        if !mail.devReadOnly { mail.notice = "\(unread.count) thread\(unread.count == 1 ? "" : "s") marked as read" }
     }
 
     func closeSettings() {
@@ -1353,7 +1376,7 @@ final class AppModel: ObservableObject {
         let flow = MailSetupFlow.shared
         do { try dataFolder.makeFirst() } catch { flow.folderError = "The folder could not be made: \(error)"; return }
         flow.folderError = nil
-        withAnimation(MS.spring) { look.look = flow.lookChoice }
+        look.look = flow.lookChoice  // not animated, as in switchLook
     }
 
     /// `c` on the welcome card: another place for the mail. A folder with other things in it gets a MossEmail folder.
@@ -1447,10 +1470,10 @@ final class AppModel: ObservableObject {
             if help.handle(event) { showHelp = false }
             return true
         }
-        // ⌘K's command list (Mail look) also takes every key while open; Google's approval, drawn over it, first.
+        // ⌘K's command list also takes every key while open; Google's approval, drawn over it, first.
         if paletteOpen, agentAccess.approval == nil {
-            if look.isMail { MailPalette.shared.handle(event, model: self); return true }
-            paletteOpen = false
+            MailPalette.shared.handle(event, model: self)
+            return true
         }
 
         if let preview = imagePreview, agentAccess.approval == nil {
@@ -1487,8 +1510,8 @@ final class AppModel: ObservableObject {
         // Mail look: the look picker, the first-download card (MailSetup.swift).
         if let r = mailEarlyKeys(chars: chars, keyCode: event.keyCode, flags: flags, isEscape: isEscape, isReturn: isReturn,
                                  inText: inText) { return r }
-        // ⌘K: the command list (Mail look), when no dialog is open.
-        if flags == [.command], chars.lowercased() == "k", look.isMail, noDialog {
+        // ⌘K: the command list, when no dialog is open.
+        if flags == [.command], chars.lowercased() == "k", noDialog {
             openPalette()
             return true
         }
@@ -1499,6 +1522,8 @@ final class AppModel: ObservableObject {
 
         if flags.contains(.command) && !flags.contains(.option) && !flags.contains(.control) {
             let shifted = flags.contains(.shift)
+            // ⌘⇧↩ during a send's 10 s: it goes out now (`u` calls it back).
+            if isReturn, shifted, send.canUndo, confirm == nil { send.sendNow(); return true }
             if confirm == nil, deleteDraft == nil,
                handleDraftCommand(event, chars: chars.lowercased(), shifted: shifted, isReturn: isReturn, inText: inText) {
                 return true
@@ -1710,8 +1735,8 @@ final class AppModel: ObservableObject {
             break
         }
 
-        // Mail look: the Session Center (7) and the grouped search results (8) (MailSessions.swift, MailSearch.swift).
-        if look.isMail, flags.subtracting(.shift).isEmpty, !isEscape {
+        // The Session Center (7) and the grouped search results (8) (MailSessions.swift, MailSearch.swift).
+        if flags.subtracting(.shift).isEmpty, !isEscape {
             if case .tab(7) = screen, let r = handleMailSessionsTab(chars: chars, keyCode: event.keyCode, isReturn: isReturn) { return r }
             if case .tab(8) = screen, let r = handleMailSearchTab(chars: chars, keyCode: event.keyCode) { return r }
         }
@@ -1742,7 +1767,7 @@ final class AppModel: ObservableObject {
         if chars == "z", flags.isEmpty, hasScrollList { zPending = true; return true }
 
         // `u` during a send hold cancels it and reopens the draft (§23.3).
-        if chars == "u", flags.isEmpty, send.isHolding { send.cancel(); return true }
+        if chars == "u", flags.isEmpty, send.canUndo { send.cancel(); return true }
         if case .draft = screen {
             if isEscape { leavingPane { Task { await self.closeDraft() } }; return true }
             // `i` puts the cursor back in the text (after esc left it).
@@ -1767,7 +1792,7 @@ final class AppModel: ObservableObject {
         if let g = groupView { return handleGroupView(g, chars: chars, shift: shift, isReturn: isReturn) }
         if let l = link { return handleLink(l, chars: chars, shift: shift, isReturn: isReturn) }
         if let id = mail.selectedId, ThreadGroup.isGroupId(id),
-           ["r", "f"].contains(chars.lowercased()) || (shift && ["u", "i"].contains(chars.lowercased())) {
+           ["r", "f"].contains(chars.lowercased()) || (shift && chars.lowercased() == "u") {
             mail.notice = "a parent topic is not an email · o opens its threads"
             return true
         }
@@ -1804,7 +1829,7 @@ final class AppModel: ObservableObject {
         case ("d", false): if let id = mail.selectedId { openDeferPicker(id) }
         case ("s", true): if let id = mail.selectedId { summarize(id) }
         case ("u", true): mail.setUnread(true)
-        case ("i", true): mail.setUnread(false)
+        case ("i", true): if let id = mail.selectedId, ThreadGroup.isGroupId(id) { markTopicRead(id) } else { mail.setUnread(false) }
         case ("e", true): filterSender()
         case ("/", false): if mail.searchActive { mail.searchFocusTick += 1 } else { mail.searchFocusOnAppear = true; mail.searchActive = true }
         case ("c", false): composeNew()
@@ -2217,6 +2242,15 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The agent, model and effort the picker starts on for a new session.
+    private func chooseDefaultAgent() {
+        agentPicker = AgentPicker(title: "agent for new sessions · every new session still asks",
+                                  initial: AgentCatalog.defaultChoice(for: AgentCatalog.lastAgent)) { [weak self] choice in
+            AgentCatalog.remember(choice)
+            self?.objectWillChange.send()
+        }
+    }
+
     private func chooseSummaryAgent() {
         agentPicker = AgentPicker(title: "summary agent · used for automatic summaries", initial: SummarySettings.choice) {
             [weak self] choice in
@@ -2340,7 +2374,7 @@ final class AppModel: ObservableObject {
             switch chars {
             case "j": stepRow(1)
             case "k": stepRow(-1)
-            case " ": if generalRow == .replyWindow { cycleReplyWindow() } else if generalRow == .openAtLogin { LoginItem.shared.toggle() } else if generalRow == .updates { toggleAutomaticUpdates() }
+            case " ": if generalRow == .replyWindow { cycleReplyWindow() } else if generalRow == .look { switchLook(to: .mail) } else if generalRow == .openAtLogin { LoginItem.shared.toggle() } else if generalRow == .updates { toggleAutomaticUpdates() }
             case "u": Updates.shared.press()
             case "a": toggleAutomaticUpdates()
             case "l": LoginItem.shared.toggle()
@@ -2355,6 +2389,7 @@ final class AppModel: ObservableObject {
                 if isReturn {
                     switch generalRow {
                     case .dataFolder: openLibrary()
+                    case .look: switchLook(to: .mail)
                     case .replyWindow: cycleReplyWindow()
                     case .openAtLogin: LoginItem.shared.toggle()
                     case .updates: Updates.shared.press()
@@ -2366,31 +2401,39 @@ final class AppModel: ObservableObject {
         case .diagnostics: _ = diagnosticsKey(chars)
         case .sessions:
             switch chars {
-            case "j": sessionsRow = min(3, sessionsRow + 1)
-            case "k": sessionsRow = max(0, sessionsRow - 1)
+            case "j": sessionsRow = SessionsRow(rawValue: sessionsRow.rawValue + 1) ?? sessionsRow
+            case "k": sessionsRow = SessionsRow(rawValue: sessionsRow.rawValue - 1) ?? sessionsRow
             case "x":
                 let running = runningThreadSessions.count
-                if running == 0 { mail.notice = "no thread session is running" } else { sessionsRow = 3; stopAllArmed = true }
+                if running == 0 { mail.notice = "no thread session is running" } else { sessionsRow = .threadSessions; stopAllArmed = true }
             case " ": toggleSessionsRow()
             default:
                 if isReturn {
-                    if sessionsRow == 0 { chooseSummaryAgent() } else { toggleSessionsRow() }
+                    switch sessionsRow {
+                    case .newSessions: chooseDefaultAgent()
+                    case .summaryAgent: chooseSummaryAgent()
+                    default: toggleSessionsRow()
+                    }
                 }
             }
         case .editor:
             var st = AppSettings.load()
             switch chars {
-            case "j": editorRow = min(st.vimEditing ? 3 : 1, editorRow + 1)
-            case "k": editorRow = max(0, editorRow - 1)
+            case "j": editorRow = EditorRow(rawValue: min((st.vimEditing ? EditorRow.joinOnSave : .vim).rawValue, editorRow.rawValue + 1)) ?? editorRow
+            case "k": editorRow = EditorRow(rawValue: editorRow.rawValue - 1) ?? editorRow
             case "-", "+", "=":
-                guard editorRow == 0 else { break }
-                st.keepVersions = min(500, max(10, st.keepVersions + (chars == "-" ? -10 : 10)))
+                let step = chars == "-" ? -1 : 1
+                switch editorRow {
+                case .lineWidth: st.wrapWidth = min(120, max(50, st.wrapWidth + step))
+                case .keepVersions: st.keepVersions = min(500, max(10, st.keepVersions + 10 * step))
+                default: return true
+                }
                 st.save(); objectWillChange.send()
             case " ":
                 switch editorRow {
-                case 1: st.vimEditing.toggle()
-                case 2 where st.vimEditing: st.wrapOnOpen.toggle()
-                case 3 where st.vimEditing: st.joinOnSave.toggle()
+                case .vim: st.vimEditing.toggle()
+                case .wrapOnOpen where st.vimEditing: st.wrapOnOpen.toggle()
+                case .joinOnSave where st.vimEditing: st.joinOnSave.toggle()
                 default: break
                 }
                 st.save(); objectWillChange.send()
@@ -2447,6 +2490,10 @@ final class AppModel: ObservableObject {
             if chars == "x" { askSignOut() }
             if chars == "g", mail.account != nil { closeSettings(); agentAccess.reload(); agentStep = true }
             if chars == "t", agentAccess.signedIn { agentAccess.test() }
+            // Only the person's own client file; the one built into the app is nothing to look at.
+            if chars == "f", let kind = mail.account?.googleClient, kind.resolvedPath == kind.path {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: kind.path)])
+            }
             if isReturn, mail.account == nil { closeSettings(); mail.beginSignIn() }
         default: break
         }
@@ -2511,8 +2558,8 @@ final class AppModel: ObservableObject {
 
     func toggleSessionsRow() {
         switch sessionsRow {
-        case 1: SummarySettings.auto.toggle()
-        case 2:
+        case .topicSummaries: SummarySettings.auto.toggle()
+        case .messageSummaries:
             SummarySettings.autoMessages.toggle()
             if SummarySettings.autoMessages { summaries.autoSummarize(tracking) }
         default: return

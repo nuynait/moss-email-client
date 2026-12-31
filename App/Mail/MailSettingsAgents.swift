@@ -86,11 +86,11 @@ struct MSAgentsPane: View {
         return SGroup("Summaries",
                       note: "Summaries are written in pink with a ✦, so you always know an agent wrote them. A thread's own session is always reused · one job per session at a time, at most 3 at once.") {
             SRow("Summarize a tracked topic when it gets a reply", sub: "⇧S on the list summarizes any topic") {
-                MSSwitch(SummarySettings.auto, label: "Topic summaries") { _ in model.sessionsRow = 1; model.toggleSessionsRow() }
+                MSSwitch(SummarySettings.auto, label: "Topic summaries") { _ in model.sessionsRow = .topicSummaries; model.toggleSessionsRow() }
             }
             SRow("Summarize each new email in a tracked topic",
                  sub: "Each email from others gets its own summary, queued in the topic's session · ⇧S in a thread summarizes the selected message") {
-                MSSwitch(SummarySettings.autoMessages, label: "Message summaries") { _ in model.sessionsRow = 2; model.toggleSessionsRow() }
+                MSSwitch(SummarySettings.autoMessages, label: "Message summaries") { _ in model.sessionsRow = .messageSummaries; model.toggleSessionsRow() }
             }
             SRow("Summary agent", sub: "Starts a thread's session when it needs a summary and has none") {
                 HStack(spacing: 6) {

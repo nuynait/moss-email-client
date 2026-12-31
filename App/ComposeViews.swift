@@ -492,10 +492,16 @@ struct SendingBar: View {
                     if h.track == true { MossTag(on: true, small: true) }
                     Text(h.recipients).font(Theme.mono(13)).foregroundStyle(Theme.dimmer).lineLimit(1)
                     Spacer()
-                    Text("\(Int(h.remaining.rounded(.up)))").font(Theme.mono(20, .semibold)).foregroundStyle(Theme.amber)
-                    Text("s").font(Theme.mono(13)).foregroundStyle(Theme.dimmer)
-                    Text("│").foregroundStyle(Theme.separator)
-                    KeyHint("u", label: "undo → back to the draft")
+                    if h.leaving {
+                        Spinner()
+                        Text("on its way").font(Theme.mono(13)).foregroundStyle(Theme.dimmer)
+                    } else {
+                        Text("\(Int(h.remaining.rounded(.up)))").font(Theme.mono(20, .semibold)).foregroundStyle(Theme.amber)
+                        Text("s").font(Theme.mono(13)).foregroundStyle(Theme.dimmer)
+                        Text("│").foregroundStyle(Theme.separator)
+                        KeyHint("u", label: "undo → back to the draft")
+                        KeyHint("⌘⇧↩", label: "send now")
+                    }
                 }
                 .padding(.horizontal, 20).frame(height: 44)
                 GeometryReader { g in

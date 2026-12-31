@@ -3,7 +3,7 @@ import Combine
 import MossMailCore
 import SwiftUI
 
-// The app's menus in the Mail look (DESIGN.md §41): Message, View and Go show every action with its key. An item runs
+// The app's menus, in both looks (DESIGN.md §41): Message, View and Go show every action with its key. An item runs
 // its key through AppModel.handle (MailKeys), so a menu item and its key do the same thing. Bare-letter keys never
 // take typing: an item is off while a text field, the draft editor or an agent pane has the keyboard, while a dialog
 // is open, and where it doesn't apply. The main window's own key handling still sees every key first.
@@ -74,6 +74,8 @@ private final class MenuCommand: NSObject {
 final class MailMenuController: NSObject, NSMenuItemValidation {
     private let model: AppModel
     private var added: [NSMenuItem] = []
+    /// The look the added menus were made for: the View menu differs.
+    private var addedFor: AppLook?
     private var bag = Set<AnyCancellable>()
 
     init(model: AppModel) { self.model = model }
@@ -90,7 +92,7 @@ final class MailMenuController: NSObject, NSMenuItemValidation {
         DispatchQueue.main.async { self.sync() }
     }
 
-    /// Adds the menus in the Mail look (and again if the main menu was rebuilt); removes them in the Terminal look.
+    /// Adds the menus, again after the look changed or the main menu was rebuilt.
     private func sync() {
         guard let main = NSApp.mainMenu else { return }
         // Each item is still in a menu that is still in the main menu (SwiftUI may have rebuilt it).
@@ -98,13 +100,11 @@ final class MailMenuController: NSObject, NSMenuItemValidation {
             guard let parent = item.menu else { return false }
             return parent === main || main.items.contains { $0.submenu === parent }
         }
-        if model.look.isMail {
-            if !present {
-                remove()
-                add(to: main)
-            }
-        } else {
+        let look = model.look.current
+        if !present || addedFor != look {
             remove()
+            add(to: main)
+            addedFor = look
         }
     }
 
@@ -157,7 +157,7 @@ final class MailMenuController: NSObject, NSMenuItemValidation {
         m.addItem(item("Archive", "e", applies: { $0.messageTarget(group: true) || $0.hasMarked }))
         m.addItem(item("Undo", "u", applies: { $0.onMailScreen }))
         m.addItem(item("Mark as Unread", "U", applies: { $0.messageTarget(group: false) }))
-        m.addItem(item("Mark as Read", "I", applies: { $0.messageTarget(group: false) }))
+        m.addItem(item("Mark as Read", "I", applies: { $0.messageTarget(group: true) }))
         m.addItem(.separator())
         m.addItem(item("Track", "L", applies: { $0.messageTarget(group: true) },
                        title: { $0.targetTracked ? "Stop Tracking" : "Track" }))
@@ -172,19 +172,31 @@ final class MailMenuController: NSObject, NSMenuItemValidation {
 
     private func viewMenu() -> NSMenu {
         let m = NSMenu(title: "View")
-        m.addItem(command("Hide Topic List", key: "s", mods: [.control, .command],
-                          MenuCommand(spec: nil, bare: false, applies: { $0.look.isMail && $0.mainWindowKey },
-                                      run: { m in withAnimation(MS.spring) { m.look.showList.toggle() } },
-                                      title: { $0.look.showList ? "Hide Topic List" : "Show Topic List" })))
-        let appearance = NSMenuItem(title: "Appearance", action: nil, keyEquivalent: "")
-        let sub = NSMenu(title: "Appearance")
-        for a in AppAppearance.allCases {
-            sub.addItem(command(a.title, key: "", mods: [],
-                                MenuCommand(spec: nil, bare: false, applies: { _ in true }, run: { $0.look.appearance = a },
-                                            checked: { $0.look.appearance == a })))
+        let looks = NSMenuItem(title: "Look", action: nil, keyEquivalent: "")
+        let lookMenu = NSMenu(title: "Look")
+        for l in AppLook.allCases {
+            lookMenu.addItem(command(l.title, key: "", mods: [],
+                                     MenuCommand(spec: nil, bare: false, applies: { $0.look.look != nil }, run: { $0.switchLook(to: l) },
+                                                 checked: { $0.look.current == l })))
         }
-        appearance.submenu = sub
-        m.addItem(appearance)
+        looks.submenu = lookMenu
+        m.addItem(looks)
+        // The Terminal look is always dark and shows one screen at a time.
+        if model.look.isMail {
+            m.addItem(command("Hide Topic List", key: "s", mods: [.control, .command],
+                              MenuCommand(spec: nil, bare: false, applies: { $0.look.isMail && $0.mainWindowKey },
+                                          run: { m in withAnimation(MS.spring) { m.look.showList.toggle() } },
+                                          title: { $0.look.showList ? "Hide Topic List" : "Show Topic List" })))
+            let appearance = NSMenuItem(title: "Appearance", action: nil, keyEquivalent: "")
+            let sub = NSMenu(title: "Appearance")
+            for a in AppAppearance.allCases {
+                sub.addItem(command(a.title, key: "", mods: [],
+                                    MenuCommand(spec: nil, bare: false, applies: { _ in true }, run: { $0.look.appearance = a },
+                                                checked: { $0.look.appearance == a })))
+            }
+            appearance.submenu = sub
+            m.addItem(appearance)
+        }
         m.addItem(.separator())
         m.addItem(item("Show Filtered-Out Mail", "f", applies: { $0.canShowFiltered },
                        title: { $0.filteredShown ? "Hide Filtered-Out Mail" : "Show Filtered-Out Mail" }))

@@ -25,8 +25,9 @@ extension KeySheet {
             KeyEntry("u", "during the 10 s send hold: cancel the send, the draft opens again"),
             KeyEntry("⎋", "hide the fetch-stalled banner (first esc on a tab or a thread)"),
             KeyEntry("⌘,", "settings"),
+            KeyEntry("⌘⇧↩", "during the 10 s send hold: send now"),
             KeyEntry("⌃⌘s", "Mail look: show or hide the topic list beside the thread", shown: "⌃⌘S"),
-            KeyEntry("⌘k", "Mail look: commands · every action here, the tabs and settings, searchable", shown: "⌘K"),
+            KeyEntry("⌘k", "commands · every action here, the tabs and settings, searchable", shown: "⌘K"),
             KeyEntry("⌘r", "fetch now / retry", shown: "⌘R"),
             KeyEntry("⌘w", "close the window (the app keeps running)", shown: "⌘W"),
             KeyEntry("⌘q", "quit (during a send hold: asks first)", shown: "⌘Q"),
@@ -52,7 +53,7 @@ extension KeySheet {
             KeyEntry("⇧R", "reply all to the latest message (your reply-all draft if any)"),
             KeyEntry("c", "new email (your newest new-email draft if any)"),
             KeyEntry("⇧U", "mark unread"),
-            KeyEntry("⇧I", "mark read"),
+            KeyEntry("⇧I", "mark read (a topic: every thread in it)"),
             KeyEntry("E", "Gmail filter for the sender (opens Gmail)"),
             KeyEntry("/", "search this Mac · again: back to the words"),
             KeyEntry("v", "9:finished: switch done / cancelled"),
@@ -70,6 +71,7 @@ extension KeySheet {
             KeyEntry("d", "defer the thread"),
             KeyEntry("e", "archive the thread"),
             KeyEntry("⇧S", "rewrite the topic's title and description"),
+            KeyEntry("⇧I", "mark every thread of the topic read"),
             KeyEntry("l", "edit the links (link mode)"),
             KeyEntry("u", "undo"),
             KeyEntry("⎋", "back to the tab"),
@@ -219,7 +221,7 @@ extension KeySheet {
             KeyEntry("⌘↩", "send the selected draft (asks first)"),
             KeyEntry("⌘⌫", "delete the selected draft (asks first)"),
         ]),
-        KeySection("sessionsTab", "7:sessions", note: "Mail look: the Session Center · Terminal look: only the global keys work here", [
+        KeySection("sessionsTab", "7:sessions", note: "every agent session, its terminal, and what you can do with it", [
             KeyEntry("j", "next session"),
             KeyEntry("k", "previous session"),
             KeyEntry("↑ ↓", "previous / next session"),
@@ -254,7 +256,7 @@ extension KeySheet {
             KeyEntry("[", "older search"),
             KeyEntry("]", "newer search"),
             KeyEntry(".", "stop the running search"),
-            KeyEntry("v", "Mail look: Gmail's results: all / already on this Mac / only in Gmail"),
+            KeyEntry("v", "Gmail's results: all / already on this Mac / only in Gmail"),
             KeyEntry("f", "show / hide results that your Gmail filters keep off this Mac"),
         ]),
         KeySection("statusPicker", "Status (t)", note: "e on an open tracked thread: only d and c, then it is archived", [
@@ -295,7 +297,7 @@ extension KeySheet {
             KeyEntry("↩", "start"),
             KeyEntry("⎋", "cancel"),
         ]),
-        KeySection("palette", "Commands ⌘K", note: "Mail look · typing filters; topics show from two letters on", [
+        KeySection("palette", "Commands ⌘K", note: "typing filters; topics show from two letters on", [
             KeyEntry("↓ ⌃n ⇥", "next command", shown: "↓"),
             KeyEntry("↑ ⌃p ⇧⇥", "previous command", shown: "↑"),
             KeyEntry("↩", "run it (it does what its own key does)"),
@@ -322,7 +324,7 @@ extension KeySheet {
             KeyEntry("o", "open another library, or a backup; MOSS Mail restarts with it (both looks)"),
             KeyEntry("n", "new library: empty, with its own sign-in and settings (both looks)"),
             KeyEntry("b", "back up the library: a checked copy of everything in it (both looks)"),
-            KeyEntry("↩", "library: open another one · reply window: change it"),
+            KeyEntry("↩", "library: open another one · look: Mail or Terminal · reply window: change it"),
             KeyEntry("␣", "reply window: next business day · 24 h · 48 h"),
             KeyEntry("i", "make a library at this place (missing or empty folder)"),
             KeyEntry("l", "open at login: on / off (both looks)"),
@@ -330,14 +332,14 @@ extension KeySheet {
             KeyEntry("a", "update automatically: on / off (both looks)"),
         ]),
         KeySection("settingsSessions", "Settings · Sessions", [
-            KeyEntry("↩", "summary agent: choose it · automatic summaries: on / off"),
+            KeyEntry("↩", "agent for new sessions, summary agent: choose it · automatic summaries: on / off"),
             KeyEntry("␣", "automatic summaries: on / off"),
             KeyEntry("x", "stop all running thread sessions (asks)"),
             KeyEntry("y", "after x: stop them · any other key keeps them"),
         ]),
         KeySection("settingsEditor", "Settings · Editor", [
-            KeyEntry("-", "keep versions: 10 fewer"),
-            KeyEntry("+ =", "keep versions: 10 more"),
+            KeyEntry("-", "line width: 1 less · keep versions: 10 fewer"),
+            KeyEntry("+ =", "line width: 1 more · keep versions: 10 more"),
             KeyEntry("␣", "Vim editing, and its wrap on open and join on save: on / off"),
         ]),
         KeySection("settingsNotifications", "Settings · Notifications", [
@@ -374,6 +376,7 @@ extension KeySheet {
             KeyEntry("⇧L", "track sent emails by default: on / off"),
             KeyEntry("g", "set up agent access"),
             KeyEntry("t", "test agent access"),
+            KeyEntry("f", "show your own Google client file in Finder"),
             KeyEntry("x", "sign out: asks whether the mail on this Mac stays"),
             KeyEntry("k", "sign out: keep the mail on this Mac"),
             KeyEntry("d", "sign out: delete the mail on this Mac"),
@@ -417,7 +420,7 @@ extension KeySheet {
             KeyEntry("h", "the guide, at this step"),
             KeyEntry("⎋", "cancel the sign-in · else leave this step"),
         ]),
-        KeySection("lookPicker", "Choose a look", note: "the first launch, and after ⋯ → Choose a Look", [
+        KeySection("lookPicker", "Choose a look", note: "the first launch · later: Settings → General, ⌘K or View → Look", [
             KeyEntry("m", "Mail look"),
             KeyEntry("t", "Terminal look"),
             KeyEntry("← →", "the other look"),

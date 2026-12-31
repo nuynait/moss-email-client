@@ -103,9 +103,9 @@ struct MailTopicPane: View {
                         model.openThread(first.id)
                     }
                 }
-                MTMenuItem(title: "Mark All as Read", icon: "envelope.open") {
+                MTMenuItem(title: "Mark All as Read", icon: "envelope.open", key: "⇧I") {
                     close()
-                    for k in kids where k.unread { mail.setUnread(false, k.id) }
+                    model.markTopicRead(gid)
                 }
                 MTMenuDivider()
                 MTMenuItem(title: "Undo", icon: "arrow.uturn.backward", key: "u") { close(); mail.undo() }

@@ -110,7 +110,7 @@ enum MailHints {
         let isThread: Bool = { if case .thread = m.screen { return true }; return false }()
         let isTab: Bool = { if case .tab = m.screen { return true }; return false }()
         // The preview's pretend send (`-mlSending`) is shown as the toast shows it.
-        if let hold = MailComposePreview.shared.hold ?? m.send.hold, !isDraft {
+        if let hold = MailComposePreview.shared.hold ?? m.send.hold, !hold.leaving, !isDraft {
             moments.append(.moment("u", "Undo send · \(max(1, Int(hold.remaining.rounded(.up)))) s"))
         }
         if let u = state.undo, isTab || isThread { moments.append(.moment("u", u.label)) }
