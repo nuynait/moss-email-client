@@ -120,40 +120,6 @@ final class ThreadViewModel: ObservableObject {
     }
 }
 
-/// Splits a plain-text body into what was written and the quoted history below it.
-enum QuoteSplitter {
-    static func split(_ body: String) -> (visible: String, hiddenMessages: Int) {
-        let lines = body.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
-        var cut: Int?
-        for (i, line) in lines.enumerated() {
-            let t = line.trimmingCharacters(in: .whitespaces)
-            if t.range(of: "^On .+wrote:$", options: .regularExpression) != nil { cut = i; break }
-            if t.hasPrefix("On "), i + 1 < lines.count, lines[i + 1].trimmingCharacters(in: .whitespaces).hasSuffix("wrote:") { cut = i; break }
-            if t.hasPrefix("-----Original Message") || t.hasPrefix("________________________________") { cut = i; break }
-            if t.hasPrefix(">"), lines[i...].allSatisfy({ $0.trimmingCharacters(in: .whitespaces).isEmpty || $0.trimmingCharacters(in: .whitespaces).hasPrefix(">") }) {
-                cut = i
-                break
-            }
-        }
-        guard let cut else { return (squeeze(lines[...]), 0) }
-        let hidden = lines[cut...]
-        let count = max(1, hidden.filter { $0.range(of: "wrote:\\s*$", options: .regularExpression) != nil || $0.hasPrefix("-----Original") }.count)
-        return (squeeze(lines[..<cut]), count)
-    }
-
-    /// At most one blank line in a row; no blank lines at either end.
-    static func squeeze(_ lines: ArraySlice<String>) -> String {
-        var out: [String] = []
-        for line in lines {
-            let blank = line.trimmingCharacters(in: .whitespaces).isEmpty
-            if blank && (out.last?.isEmpty ?? true) { continue }
-            out.append(blank ? "" : line)
-        }
-        while out.last?.isEmpty == true { out.removeLast() }
-        return out.joined(separator: "\n")
-    }
-}
-
 struct ThreadView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var mail: MailController

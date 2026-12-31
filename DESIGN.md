@@ -2443,3 +2443,48 @@ as it was left when you come back. Not part of this: one inbox for all accounts,
   one on screen (`.id`), so nothing of two accounts is drawn or mixed. Panels about another account lie over it with
   that account's model (`hub.asking`). Files: `App/Accounts/`. A made-up library with two accounts:
   `demo-mailbox <folder> --two [--asks]`.
+
+## 47. Finding: this page and all mail (user decisions, 2026-12-31)
+
+**One box, two searches.** `⌘F` and `/` do the same everywhere: they open a panel at the top right of the window, below the
+title bar, over the page (no extra bar). It always starts with **This page**. `Tab`, or a click, switches to **All mail** and
+back; the words stay. This replaces §27, the search of §23.1 and the global search of §46.
+
+- **This page only marks, it never filters.** Matches are pale yellow, the current one orange, with "2 of 4 in Tracked" and
+  arrows for previous and next.
+  - *A list*: the rows whose subject, sender, second line or emails have the words. The current one is the selected row. Matches
+    inside the emails give the row an extra line, "5 matches inside the email", also when the row itself shows one.
+  - *An open email*: every match of the whole thread, top to bottom: subject, summary, senders, texts. A closed email shows
+    its matches in its line, or a "1 match" tag when the line doesn't have them; going there opens it. The email beside the list
+    shows its matches too.
+  - *A draft*: the matches in the text. *The question before sending*: the matches in the email about to go out.
+- **Quoted text counts once.** A repeat of an email that is in the thread isn't counted. A match only in quoted text is, and
+  going there opens the quoted part. (Two thirds of all stored text is such a repeat.)
+- **`n` and `N` go to the next and previous match, but only after `↩`**, which leaves the box. Before that every letter goes into
+  the box, and only the arrow buttons move. There is no `⌘G`. `n` no longer means "new" anywhere: `c` does.
+- **Opening a row keeps the search**: its matches are marked inside, `n` and `N` go through them, `esc` is back at the list with
+  the search.
+- **All mail** shows its results in the Search tab, behind the panel, while typing. `↩` keeps them (this Mac), `⇧↩` asks Gmail,
+  opening a result keeps them too; `esc` before that brings back the search that was there. Results stay in the tab until
+  it is closed (✕, `X`) or another search is made; the last ten are kept, `[` `]`. The tab's number or a click shows the
+  results without the cursor in the box; without a search the box gets it.
+- **On the Search tab** `⌘F` and `/` start with All mail, the old words selected, so typing replaces them; `Tab` finds inside the
+  results. The only exception to "starts with This page". Sessions aren't searched: there the panel is All mail only.
+- **`esc` goes back one step and never closes a search of all mail**: out of the box, out of the panel, back to where the person
+  came from.
+- **Drafts**: the cursor decides, as before. In the text everything is typed. `↩` in the box leaves the text for `n` and `N`; `i`
+  puts the cursor at the match; the marks stay while writing. Vim keeps its own `⌘F` and `/`.
+- **Enter never sends.** `⌘↩` opens the question before sending and `⌘↩` sends from it, also an agent's request; a held key can't do
+  both. A plain `↩` there says "⌘Enter sends".
+- **Linking** has the same panel. A card on top of its list names every topic that will become one, first the one where `l` was
+  pressed; ✕ takes one out, and it stays while searching. Results of all mail come into the same list with check boxes; the
+  Search tab isn't touched. `l` on an email that is only in Gmail checks and downloads it; linking waits for that. A held `↩` can't
+  search and link in one go.
+- **Settings and the guide** have no search. The shortcuts page keeps its own, and `⌘F` opens it like `/`.
+- **What a match is.** *This page*: the typed text as one piece, anywhere, like a browser. *All mail*: every word where a word
+  begins with it, which is what the index and Gmail find; the results mark exactly that. Case, accents, curly quotes and
+  the kind of dash or space don't matter. One matcher (`TextFinder`) counts in the stored text and marks on screen, so the
+  number is always what is marked.
+- **Speed.** Looking inside the emails reads the index with a connection of its own, off the main thread (a word in 2,500 emails:
+  0.03 to 0.05 s), and a newer key stops an older look. The web page view of an email is marked by the app's own script with
+  CSS highlights in a separate world; the page isn't changed, and its scripts stay off.

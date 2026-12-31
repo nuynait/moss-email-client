@@ -231,6 +231,116 @@ public final class MailIndex: @unchecked Sendable {
         return try locked { try rows(sql, args) }
     }
 
+    // MARK: finding (DESIGN.md §47)
+
+    /// How many times the text is inside the emails of each thread (their own words, not the quoted repeats): the find on
+    /// a list looks inside the emails. Reads every email of the account, so call it off the main thread; `stop` is
+    /// asked between threads. For a few thousand emails a word takes some hundredths of a second, a single letter some
+    /// tenths.
+    public func inside(account: String, finder: TextFinder, stop: () -> Bool = { false }) throws -> [String: Int] {
+        var out: [String: Int] = [:]
+        // A thread's emails are written together, so they are next to each other; only those with a match are kept.
+        var thread = "", bodies: [[UInt8]] = []
+        func finish() {
+            if !bodies.isEmpty { out[thread, default: 0] += ThreadMatches.count(finder, bodies: bodies) }
+            bodies = []
+        }
+        var stopped = false
+        try reading("SELECT thread_id, body FROM messages_fts WHERE account=? ORDER BY rowid", [account]) { st in
+            if let id = sqlite3_column_text(st, 0), strcmp(UnsafeRawPointer(id).assumingMemoryBound(to: CChar.self), thread) != 0 {
+                finish()
+                if stop() { stopped = true; return false }
+                thread = String(cString: id)
+            }
+            let bytes = Self.bytes(st, 1)
+            if finder.matches(bytes) { bodies.append(Array(bytes)) }
+            return true
+        }
+        guard !stopped else { return [:] }
+        finish()
+        return out.filter { $0.value > 0 }
+    }
+
+    /// The passage of the newest email of each thread that has the words, and who wrote it: what a search result shows. A
+    /// thread found by its subject, its people or its quoted text has none.
+    public func passages(account: String, query: String, stop: () -> Bool = { false }) throws -> [String: Passage] {
+        let q = SearchQuery.parse(query)
+        let finders = q.terms.compactMap { TextFinder($0, wordStart: true) }
+        guard !finders.isEmpty, !q.ftsExpression.isEmpty else { return [:] }
+        var out: [String: Passage] = [:]
+        try reading("SELECT thread_id, sender, body FROM messages_fts WHERE messages_fts MATCH ? AND account=? ORDER BY rowid",
+                    [q.ftsExpression, account]) { st in
+            let all = Self.bytes(st, 2)
+            let body = UnsafeBufferPointer(rebasing: all[..<(QuoteSplitter.cut(in: all) ?? all.count)])
+            if let first = finders.compactMap({ $0.first(in: body)?.lowerBound }).min() {
+                out[Self.text(st, 0)] = Passage(text: Passage.around(first, in: body), from: Passage.name(Self.text(st, 1)))
+            }
+            return !stop()
+        }
+        return out
+    }
+
+    public struct Passage: Equatable, Sendable {
+        public let text: String
+        /// The writer's name, or the address when there is none.
+        public let from: String
+
+        /// The words around a place, on one line: from the beginning of its sentence when that is near.
+        static func around(_ at: Int, in b: UnsafeBufferPointer<UInt8>) -> String {
+            var from = at, near: Int?
+            while from > 0, at - from < 70 {
+                let c = b[from - 1]
+                // The sentence or paragraph begins here.
+                if c == 0x0A && from > 1 && b[from - 2] == 0x0A { near = from; break }
+                if [0x2E, 0x21, 0x3F].contains(c), from < b.count, b[from] == 0x20 || b[from] == 0x0A { near = from; break }
+                from -= 1
+            }
+            if from == 0 { near = 0 }
+            if near == nil {
+                // On to the next word, so none is cut.
+                while from < at, b[from] != 0x20, b[from] != 0x0A { from += 1 }
+            }
+            var to = min(b.count, at + 260)
+            while to < b.count, b[to] & 0xC0 == 0x80 { to += 1 }
+            while from > 0, b[from] & 0xC0 == 0x80 { from -= 1 }
+            let words = String(decoding: b[from..<to], as: UTF8.self).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return (near == nil ? "… " : "") + words
+        }
+
+        /// `Priya Raman priya@harborfreight.example` as the index keeps it.
+        static func name(_ sender: String) -> String {
+            let parts = sender.split(separator: " ")
+            guard parts.count > 1, parts.last?.contains("@") == true else { return sender }
+            return parts.dropLast().joined(separator: " ")
+        }
+    }
+
+    /// Reads with a connection of its own, so the lists on screen never wait for it. `each` returns false to end early.
+    private func reading(_ sql: String, _ args: [String], _ each: (OpaquePointer?) -> Bool) throws {
+        var reader: OpaquePointer?
+        defer { sqlite3_close_v2(reader) }
+        guard sqlite3_open_v2(path, &reader, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK else {
+            throw IndexError.sqlite("open failed", code: reader.map { sqlite3_extended_errcode($0) } ?? SQLITE_CANTOPEN)
+        }
+        sqlite3_busy_timeout(reader, 1000)
+        func failure() -> IndexError { .sqlite(String(cString: sqlite3_errmsg(reader)), code: sqlite3_extended_errcode(reader)) }
+        var st: OpaquePointer?
+        defer { sqlite3_finalize(st) }
+        guard sqlite3_prepare_v2(reader, sql, -1, &st, nil) == SQLITE_OK else { throw failure() }
+        for (i, a) in args.enumerated() { sqlite3_bind_text(st, Int32(i + 1), a, -1, Self.transient) }
+        while true {
+            let rc = sqlite3_step(st)
+            if rc == SQLITE_DONE { return }
+            guard rc == SQLITE_ROW else { throw failure() }
+            if !each(st) { return }
+        }
+    }
+
+    private static func bytes(_ st: OpaquePointer?, _ i: Int32) -> UnsafeBufferPointer<UInt8> {
+        guard let text = sqlite3_column_text(st, i) else { return UnsafeBufferPointer(start: nil, count: 0) }
+        return UnsafeBufferPointer(start: text, count: Int(sqlite3_column_bytes(st, i)))
+    }
+
     static let rowColumns = "id,subject,snippet,last_date,last_from,last_from_email,participants,labels,unread,msg_count,has_attachment,origin"
 
     private func rows(_ sql: String, _ args: [Any]) throws -> [ThreadRow] {
@@ -347,6 +457,12 @@ public struct SearchQuery: Equatable, Sendable {
             else { q.terms.append(token.trimmingCharacters(in: CharacterSet(charactersIn: "\""))) }
         }
         return q
+    }
+
+    /// What the results mark: the free words, and those asked for in the subject, sender or recipients.
+    var marked: [String] {
+        (terms.filter { !$0.hasPrefix("-") } + from + to + subject)
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\"()")) }.filter { !$0.isEmpty }
     }
 
     /// Splits on spaces, keeping `"quoted phrases"` (also after an operator: `subject:"a b"`) together.

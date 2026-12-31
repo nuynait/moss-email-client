@@ -95,6 +95,30 @@ public struct RichDocument: Equatable, Sendable {
         }
     }
 
+    /// The texts the blocks draw, in order: a string per line, list item, table cell and code box. The find counts in
+    /// these, and the views mark in what they draw of them (DESIGN.md §47). List markers aren't in it, and a picture in
+    /// a line is a space.
+    public static func texts(_ blocks: ArraySlice<RichBlock>) -> [String] {
+        func t(_ runs: [RichRun]) -> String {
+            var s = ""
+            for (i, r) in runs.enumerated() {
+                if r.image != nil { s += " "; continue }
+                s += r.button ? r.text.trimmingCharacters(in: .whitespaces) : r.text
+                if r.button, i + 1 == runs.count || !runs[i + 1].button { s += " ›" }
+            }
+            return s
+        }
+        return blocks.flatMap { b -> [String] in
+            switch b {
+            case .text(let r), .bullet(_, _, let r): return [t(r)]
+            case .table(let rows, _): return rows.flatMap { $0.map(t) }
+            case .card(let c): return texts(c.blocks[...])
+            case .code(let lines): return [lines.joined(separator: "\n")]
+            case .rule, .images, .blank: return []
+            }
+        }
+    }
+
     /// Plain text of the blocks, one line per block (search, tests, and the quote cut).
     public static func line(_ b: RichBlock) -> String {
         func t(_ runs: [RichRun]) -> String { runs.filter { $0.image == nil }.map(\.text).joined() }
