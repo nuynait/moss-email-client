@@ -36,10 +36,11 @@ final class FindTests: XCTestCase {
     }
 
     func testSearchWordsAreWhatTheIndexFinds() {
-        let w = SearchWords("from:priya \"release form\" inv has:attachment -draft")
+        let w = TextFinder(search: "from:priya \"release form\" inv has:attachment -draft")!
         let text = "Priya sent the invoice and the release form, no draft. Reinvented."
         XCTAssertEqual(w.ranges(in: text).map { String(text[$0]) }, ["Priya", "inv", "release form"])
-        XCTAssertTrue(SearchWords("has:attachment").isEmpty)
+        XCTAssertNil(TextFinder(search: "has:attachment"))
+        XCTAssertEqual(TextFinder(search: "in invoice")!.ranges(in: "invoice in").map(\.self).count, 2)
     }
 
     func testQuoteSplitter() {

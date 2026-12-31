@@ -265,14 +265,13 @@ public final class MailIndex: @unchecked Sendable {
     /// thread found by its subject, its people or its quoted text has none.
     public func passages(account: String, query: String, stop: () -> Bool = { false }) throws -> [String: Passage] {
         let q = SearchQuery.parse(query)
-        let finders = q.terms.compactMap { TextFinder($0, wordStart: true) }
-        guard !finders.isEmpty, !q.ftsExpression.isEmpty else { return [:] }
+        guard let finder = TextFinder(any: q.terms.filter { !$0.hasPrefix("-") }, wordStart: true), !q.ftsExpression.isEmpty else { return [:] }
         var out: [String: Passage] = [:]
         try reading("SELECT thread_id, sender, body FROM messages_fts WHERE messages_fts MATCH ? AND account=? ORDER BY rowid",
                     [q.ftsExpression, account]) { st in
             let all = Self.bytes(st, 2)
             let body = UnsafeBufferPointer(rebasing: all[..<(QuoteSplitter.cut(in: all) ?? all.count)])
-            if let first = finders.compactMap({ $0.first(in: body)?.lowerBound }).min() {
+            if let first = finder.first(in: body)?.lowerBound {
                 out[Self.text(st, 0)] = Passage(text: Passage.around(first, in: body), from: Passage.name(Self.text(st, 1)))
             }
             return !stop()

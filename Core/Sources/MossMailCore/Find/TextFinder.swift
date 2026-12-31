@@ -6,28 +6,43 @@ import Foundation
 /// Upper and lower case, accents, curly quotes and long dashes don't matter, and any run of spaces or line ends is one
 /// space. It reads UTF-8 bytes, so the index can be searched without making strings of it.
 public struct TextFinder: Sendable, Equatable, Hashable {
-    /// What was typed, folded: lower case, no accents, one space between words.
-    private let needle: [UInt32]
+    /// What was typed, folded: lower case, no accents, one space between words. More than one for a search of all mail.
+    private let needles: [[UInt32]]
     /// Bytes a match can begin with.
     private let starts: [Bool]
     /// Only at the beginning of a word, as the search index finds (`inv` finds invoice, `voice` doesn't).
     public let wordStart: Bool
 
-    /// nil when there is nothing to look for.
+    /// The text as one piece, anywhere: the find on a page. nil when there is nothing to look for.
     public init?(_ typed: String, wordStart: Bool = false) {
+        self.init(any: [typed], wordStart: wordStart)
+    }
+
+    /// The words of a search of all mail, for marking them: each word where one begins with it, which is what the
+    /// index finds. Gmail's operators (`from:`, `has:`) aren't words of the email.
+    public init?(search query: String) {
+        self.init(any: SearchQuery.parse(query).marked, wordStart: true)
+    }
+
+    init?(any typed: [String], wordStart: Bool) {
+        needles = typed.map(Self.folded).filter { !$0.isEmpty }.sorted { $0.count > $1.count }
+        guard !needles.isEmpty else { return nil }
+        self.wordStart = wordStart
+        let first = Set(needles.map { $0[0] })
+        // A letter's own two cases, and every byte that begins a longer character (it may fold to it).
+        starts = (0..<256).map { b in b < 0x80 ? first.contains(Self.fold(UInt32(b))) : b >= 0xC2 }
+    }
+
+    private static func folded(_ typed: String) -> [UInt32] {
         var n: [UInt32] = []
         for u in typed.unicodeScalars {
-            let f = Self.fold(u.value)
+            let f = fold(u.value)
             if f == 0 { continue }
             if f == 0x20 && (n.last ?? 0x20) == 0x20 { continue }
             n.append(f)
         }
         while n.last == 0x20 { n.removeLast() }
-        guard let first = n.first else { return nil }
-        needle = n
-        self.wordStart = wordStart
-        // A letter's own two cases, and every byte that begins a longer character (it may fold to it).
-        starts = (0..<256).map { b in b < 0x80 ? Self.fold(UInt32(b)) == first : b >= 0xC2 }
+        return n
     }
 
     // MARK: finding
@@ -94,17 +109,18 @@ public struct TextFinder: Sendable, Equatable, Hashable {
         let n = b.count
         guard n > 0 else { return }
         starts.withUnsafeBufferPointer { starts in
-            needle.withUnsafeBufferPointer { needle in
-                var i = 0
-                while i < n {
-                    guard starts[Int(b[i])] else { i += 1; continue }
-                    if let end = match(b, i, needle), !wordStart || Self.beginsWord(b, i) {
+            var i = 0
+            next: while i < n {
+                guard starts[Int(b[i])] else { i += 1; continue }
+                // The longest one first, so a word isn't marked half when another typed word begins the same.
+                for needle in needles {
+                    if let end = needle.withUnsafeBufferPointer({ match(b, i, $0) }), !wordStart || Self.beginsWord(b, i) {
                         if !each(i..<end) { return }
                         i = end
-                    } else {
-                        i += b[i] < 0x80 ? 1 : Self.length(b[i])
+                        continue next
                     }
                 }
+                i += b[i] < 0x80 ? 1 : Self.length(b[i])
             }
         }
     }
@@ -211,30 +227,5 @@ public struct TextFinder: Sendable, Equatable, Hashable {
         guard let u = Unicode.Scalar(s) else { return s }
         let plain = String(Character(u)).folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
         return plain.unicodeScalars.first.map(\.value) ?? s
-    }
-}
-
-/// The words of a search of all mail, for marking them in the results: each word where one begins with it, which is
-/// what the index finds. Gmail's operators (`from:`, `has:`) aren't words of the email.
-public struct SearchWords: Sendable, Equatable {
-    public let finders: [TextFinder]
-
-    public init(_ query: String) {
-        finders = SearchQuery.parse(query).marked.compactMap { TextFinder($0, wordStart: true) }
-    }
-
-    public var isEmpty: Bool { finders.isEmpty }
-
-    /// Where the words are, in order, overlaps joined.
-    public func ranges(in text: String) -> [Range<String.Index>] {
-        guard !finders.isEmpty, !text.isEmpty else { return [] }
-        let all = finders.flatMap { $0.ranges(in: text) }.sorted { $0.lowerBound < $1.lowerBound }
-        var out: [Range<String.Index>] = []
-        for r in all {
-            if let last = out.last, r.lowerBound <= last.upperBound {
-                out[out.count - 1] = last.lowerBound..<max(last.upperBound, r.upperBound)
-            } else { out.append(r) }
-        }
-        return out
     }
 }
