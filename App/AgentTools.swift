@@ -109,7 +109,7 @@ extension AppModel {
     var agentReach: String {
         agentAccess.signedIn
             ? "Your agents can search all of your Gmail, read-only: you turned on agent access."
-            : "Your agents can read the mail on this Mac. To let them search all of your Gmail, turn on agent access in Settings → Account."
+            : "Your agents can read the mail on this Mac. To let them search all of your Gmail, turn on agent access in Settings → Accounts."
     }
 }
 

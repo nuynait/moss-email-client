@@ -95,6 +95,14 @@ final class Updates: NSObject, ObservableObject {
         }
     }
 
+    /// The library couldn't be updated: a newer version may have the fix.
+    func lookForFix() {
+        switch phase {
+        case .idle, .current, .failed: press()
+        default: break
+        }
+    }
+
     func setAutomatic(_ on: Bool) {
         start()
         automatic = on

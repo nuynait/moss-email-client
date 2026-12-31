@@ -82,7 +82,7 @@ func runThreads(_ words: [String]) {
 func runAppOp(_ op: String, _ words: [String]) {
     requireFolder()
     let (pos, opts, _) = parseOptions(words)
-    let account = resolveAccount(opts)
+    let account = resolveAccount(opts, pos)
     let by = opts["by"] ?? ProcessInfo.processInfo.environment["MOSSMAIL_BY"] ?? "agent"
     var req: [String: Any] = ["op": op == "mark" ? "status" : op, "by": by, "account": account]
     var timeout: TimeInterval = 120
@@ -123,7 +123,7 @@ func runAttachments(_ words: [String]) {
     requireFolder()
     let (pos, opts, flags) = parseOptions(words)
     guard let id = pos.first else { fail("usage: mossmail attachments <thread-id> [--message <id>] [--out <dir>]", .usage) }
-    let account = resolveAccount(opts)
+    let account = resolveAccount(opts, pos)
     let store = MailStore(folder: folder, accountId: account)
     guard let thread = store.loadThread(id) else { fail("mossmail: thread \(id) is not in the local copy", .notFound) }
     let messages = store.loadMessages(of: thread).filter { !$0.isDraft && (opts["message"] == nil || $0.id == opts["message"]) }
@@ -187,7 +187,7 @@ let contactsUsage = """
 func runContacts(_ words: [String]) {
     requireFolder()
     let (pos, opts, flags) = parseOptions(words)
-    let account = resolveAccount(opts)
+    let account = resolveAccount(opts, pos)
     let store = MailStore(folder: folder, accountId: account)
     guard let record = store.loadAccount() else { fail("mossmail: the account has not signed in yet", .notFound) }
     var all: [(thread: String, message: StoredMessage)] = []
@@ -215,7 +215,7 @@ func runContacts(_ words: [String]) {
 
 let signaturesUsage = """
   signatures [--json]                 the account's signatures (name, text, which is the default), when the user
-                                      shares them with agents (Settings → Signatures); exit 4 when not shared
+                                      shares them with agents (Settings → Accounts → Signatures); exit 4 when not shared
 
 """
 
@@ -228,7 +228,7 @@ func runSignatures(_ words: [String]) {
     let s = store.loadSignatures()
     guard s.shareWithAgents else {
         if flags.contains("json") { printJSON(["shared": false, "signatures": []]) }
-        else { print("the user does not share signatures with agents (MOSS Mail → Settings → Signatures)") }
+        else { print("the user does not share signatures with agents (MOSS Mail → Settings → Accounts → Signatures)") }
         exit(Exit.notFound.rawValue)
     }
     let def = s.defaultSignature?.id
@@ -237,7 +237,7 @@ func runSignatures(_ words: [String]) {
                    "signatures": s.signatures.map { ["id": $0.id, "name": $0.name, "text": $0.text, "default": $0.id == def] as [String: Any] }])
         return
     }
-    if s.signatures.isEmpty { print("no signatures set (MOSS Mail → Settings → Signatures)"); return }
+    if s.signatures.isEmpty { print("no signatures set (MOSS Mail → Settings → Accounts → Signatures)"); return }
     for sig in s.signatures {
         print("── \(sig.name)\(sig.id == def ? "  (default)" : "")  [\(sig.id)]")
         print(sig.text)

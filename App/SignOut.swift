@@ -1,11 +1,13 @@
 import MossMailCore
 import SwiftUI
 
-// Signing out (DESIGN.md §43.9), in both looks: keep the mail on this Mac, or delete it. The dialog lists what exists
-// only here. Gmail is never touched, and the Google client files stay for the next sign-in.
+// Removing an account (DESIGN.md §46), in both looks: keep its mail on this Mac, or delete it. The dialog lists what
+// exists only here. Gmail is never touched.
 
 /// The open dialog.
 struct SignOutAsk: Equatable {
+    let id: String
+    let name: String
     let email: String
     /// What only this Mac has; nil while it is counted.
     var local: LocalOnly?
@@ -17,8 +19,9 @@ struct SignOutAsk: Equatable {
 extension AppModel {
     func askSignOut() {
         guard signOutAsk == nil, let a = mail.account else { return }
-        guard !send.isHolding else { mail.notice = "an email is about to be sent · undo it or wait a moment, then sign out"; return }
-        signOutAsk = SignOutAsk(email: a.email)
+        guard !send.isHolding else { mail.notice = "an email is about to be sent · undo it or wait a moment, then remove the account"; return }
+        signOutAsk = SignOutAsk(id: a.id, name: a.title, email: a.email)
+        hub.countSize(a.id)
         let folder = mail.dataFolder, id = a.id
         Task {
             // Thousands of small files: counted off the main thread.
@@ -27,7 +30,7 @@ extension AppModel {
         }
     }
 
-    /// Every key while the dialog is open. `k` keep, `d` delete, `↩` signs out, `esc` stays signed in.
+    /// Every key while the dialog is open. `k` keep, `d` delete, `↩` removes the account, `esc` leaves it.
     func handleSignOut(chars: String, isEscape: Bool, isReturn: Bool) {
         guard let ask = signOutAsk, !ask.busy else { return }
         if isEscape { signOutAsk = nil } else if isReturn { signOutNow() } else {
@@ -43,24 +46,26 @@ extension AppModel {
     func signOutNow() {
         guard let ask = signOutAsk, !ask.busy, let account = mail.account else { return }
         // `-testSignOut YES`: a copy made for the test is really signed out.
-        if mail.previewOnly, !UserDefaults.standard.bool(forKey: "testSignOut") { signOutAsk = nil; mail.notice = "preview: nothing signed out"; return }
+        if mail.previewOnly, !UserDefaults.standard.bool(forKey: "testSignOut") { signOutAsk = nil; mail.notice = "preview: nothing removed"; return }
         signOutAsk?.busy = true
         signOutAsk?.error = nil
         Task {
             // The open draft is saved first, as leaving it does.
             await closeDraft(returning: false)
+            closeSettings()
             goTab(1)
             let mine = mail.sessions.sessions.filter { $0.accountId == account.id }
             for s in mine { if ask.deletes { mail.sessions.delete(s) } else if mail.sessions.isLive(s) { mail.sessions.stop(s) } }
             // The agents' sign-in goes too, and with it their way in through the app.
             agentAccess.signOut()
             do {
-                try await mail.signOut(deleteMail: ask.deletes)
+                try await mail.remove(deleteMail: ask.deletes)
                 signOutAsk = nil
                 agentStep = false
                 toolsStep = false
-                MailSettingsWindow.close()
-                mail.notice = ask.deletes ? "signed out · the mail on this Mac is deleted, Gmail still has it" : "signed out · the mail on this Mac is kept"
+                hub.wasRemoved(self)
+                if ask.deletes { hub.sizes[ask.id] = nil }
+                hub.current.mail.notice = "\(ask.name) is removed · its mail on this Mac is \(ask.deletes ? "deleted, Gmail still has it" : "kept")"
             } catch {
                 AppLog.shared.write(.error, "account", "deleting the mail on this Mac failed: \(error)")
                 signOutAsk?.busy = false
@@ -79,23 +84,29 @@ struct MailSignOutSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Sign out of \(ask.email)?").font(MS.title).foregroundStyle(MS.ink).lineLimit(1).truncationMode(.middle)
-            Text("Your Gmail account doesn't change. Agents are signed out too.")
-                .font(MS.body).foregroundStyle(MS.muted).padding(.top, 3)
+            HStack(spacing: 14) {
+                AccountTile(letter: model.accountLetter, color: model.hub.color(of: model), size: 44)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Remove \(ask.name) from MOSS Mail?").font(MS.title).foregroundStyle(MS.ink).lineLimit(1).truncationMode(.middle)
+                    Text("\(ask.email) · nothing changes in Gmail").font(MS.body).foregroundStyle(MS.muted).lineLimit(1).truncationMode(.middle)
+                }
+            }
             VStack(spacing: 10) {
-                option(false, "k", "Keep the mail on this Mac", "Sign in again and everything is where you left it.")
-                option(true, "d", "Delete the mail on this Mac", "Gmail keeps all your mail. What is listed here exists only on this Mac.")
+                option(false, "k", "Keep its mail on this Mac", "\(model.hub.size(ask.id)). Add the account again and everything is back.")
+                option(true, "d", "Delete its mail from this Mac", "Gmail still has your mail. What is listed here exists only on this Mac, and is gone for good.")
             }
             .padding(.top, 16)
+            Text(model.hub.several ? "It leaves the switcher, and agents no longer see it." : "Agents no longer see it. The setup starts again for another account.")
+                .font(MS.small).foregroundStyle(MS.ink3).padding(.top, 14)
             if let e = ask.error { MailErrorLine(text: e).padding(.top, 12) }
             HStack(spacing: 8) {
                 Spacer()
-                MButton("Cancel", small: false, help: "Stay signed in (esc)", key: "esc") { model.signOutAsk = nil }.disabled(ask.busy)
+                MButton("Cancel", small: false, help: "Leave it (esc)", key: "esc") { model.signOutAsk = nil }.disabled(ask.busy)
                 if ask.busy {
-                    MailWaitingButton(title: ask.deletes ? "Deleting…" : "Signing out…")
+                    MailWaitingButton(title: ask.deletes ? "Deleting…" : "Removing…")
                 } else {
-                    MButton(ask.deletes ? "Sign Out and Delete" : "Sign Out", kind: ask.deletes ? .danger : .primary, small: false,
-                            help: ask.deletes ? "Sign out and delete the mail on this Mac (↩)" : "Sign out (↩)", key: "↩") { model.signOutNow() }
+                    MButton(ask.deletes ? "Remove and Delete Mail" : "Remove Account", kind: ask.deletes ? .danger : .primary, small: false,
+                            help: ask.deletes ? "Remove it and delete its mail from this Mac (↩)" : "Remove it (↩)", key: "↩") { model.signOutNow() }
                 }
             }
             .padding(.top, 18)
@@ -114,7 +125,7 @@ struct MailSignOutSheet: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(MS.font(13, .semibold)).foregroundStyle(MS.ink)
                     Text(sub).font(MS.small).foregroundStyle(MS.ink3).fixedSize(horizontal: false, vertical: true)
-                    if deletes, on { onlyHere.padding(.top, 6) }
+                    if deletes, on { OnlyHereLines(local: ask.local).padding(.top, 6) }
                 }
                 Spacer(minLength: 0)
                 Kbd(key)
@@ -129,60 +140,31 @@ struct MailSignOutSheet: View {
         .buttonStyle(.plain)
         .disabled(ask.busy)
     }
-
-    @ViewBuilder private var onlyHere: some View {
-        if let l = ask.local {
-            if l.lines.isEmpty {
-                Text("There is nothing that only this Mac has.").font(MS.small).foregroundStyle(MS.ink3)
-            } else {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(l.lines, id: \.self) { line in
-                        HStack(spacing: 7) {
-                            Image(systemName: "minus.circle").foregroundStyle(MS.danger)
-                            Text(line).foregroundStyle(MS.ink2)
-                        }
-                        .font(MS.small)
-                    }
-                }
-            }
-        } else {
-            HStack(spacing: 7) { MSSpinner(); Text("Looking at what only this Mac has…").font(MS.small).foregroundStyle(MS.muted) }
-        }
-    }
 }
 
 // MARK: Terminal look
 
 struct SignOutOverlay: View {
+    @EnvironmentObject private var model: AppModel
     let ask: SignOutAsk
 
     var body: some View {
         ZStack {
             Color.black.opacity(0.6).ignoresSafeArea()
             VStack(alignment: .leading, spacing: 14) {
-                Text("SIGN OUT?").font(Theme.mono(15, .semibold)).foregroundStyle(ask.deletes ? Theme.red : Theme.amber).kerning(1)
+                Text("REMOVE \(ask.name.uppercased())?").font(Theme.mono(15, .semibold)).foregroundStyle(ask.deletes ? Theme.red : Theme.amber).kerning(1)
                 Text(ask.email).font(Theme.mono(14)).foregroundStyle(Theme.bright)
-                Text("Your Gmail account doesn't change. Agents are signed out too.").font(Theme.mono(13)).foregroundStyle(Theme.dim)
-                option(false, "k", "keep the mail on this Mac", "sign in again and everything is where you left it")
-                option(true, "d", "delete the mail on this Mac", "Gmail keeps all your mail")
-                if ask.deletes {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if let l = ask.local {
-                            Text(l.lines.isEmpty ? "nothing exists only here" : "ONLY ON THIS MAC, GONE WITH IT").font(Theme.mono(11.5)).foregroundStyle(Theme.faint)
-                            ForEach(l.lines, id: \.self) { Text("· " + $0).foregroundStyle(Theme.redSoft) }
-                        } else {
-                            HStack(spacing: 8) { Spinner(); Text("looking at what only this Mac has…").foregroundStyle(Theme.dim) }
-                        }
-                    }
-                    .font(Theme.mono(13)).padding(.leading, 26)
-                }
+                Text("nothing changes in Gmail · agents no longer see it").font(Theme.mono(13)).foregroundStyle(Theme.dim)
+                option(false, "k", "keep its mail on this Mac", "\(model.hub.size(ask.id)) · add it again and all is back")
+                option(true, "d", "delete its mail from this Mac", "Gmail still has your mail")
+                if ask.deletes { TerminalOnlyHere(local: ask.local).padding(.leading, 26) }
                 if let e = ask.error { Text(e).font(Theme.mono(13)).foregroundStyle(Theme.red) }
                 if ask.busy {
-                    HStack(spacing: 8) { Spinner(); Text(ask.deletes ? "deleting…" : "signing out…").font(Theme.mono(13)).foregroundStyle(Theme.dim) }
+                    HStack(spacing: 8) { Spinner(); Text(ask.deletes ? "deleting…" : "removing…").font(Theme.mono(13)).foregroundStyle(Theme.dim) }
                 } else {
                     HStack(spacing: 14) {
-                        KeyHint("↩", label: ask.deletes ? "sign out and delete" : "sign out")
-                        KeyHint("esc", label: "stay signed in")
+                        KeyHint("↩", label: ask.deletes ? "remove and delete" : "remove")
+                        KeyHint("esc", label: "leave it")
                     }
                 }
             }

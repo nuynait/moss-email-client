@@ -17,8 +17,12 @@ usage: mossmail <command> [options]
   init              initialize the data folder (creates it if missing, writes the marker); refuses a non-empty folder
   version           print the version
 
+  accounts [--json] every account: name, address, what it is for
+  repair keep <step> <path> · repair check <step>
+                    for an agent that repairs the library after an update of it failed
+
   filters [--json]  Gmail filters that skip the inbox, and whether their mail is on this Mac
-\(localUsage)\(trackedUsage)\(contactsUsage)\(signaturesUsage)\(attachmentsUsage)\(draftUsage)\(gmailUsage)      common options: --account <email>  (needed only when no account or several exist)
+\(localUsage)\(trackedUsage)\(contactsUsage)\(signaturesUsage)\(attachmentsUsage)\(draftUsage)\(gmailUsage)      common options: --account <name or address>  (needed only with several accounts, when no thread or draft says which)
                       --by <who>         (recorded in events.jsonl; default "cli", MOSS passes "moss")
 
 """
@@ -33,7 +37,12 @@ func fail(_ message: String, _ code: Exit) -> Never {
     exit(code.rawValue)
 }
 
-let args = Array(CommandLine.arguments.dropFirst())
+/// `-dataFolderPath <library>` (another library than the app's) is read as a setting, so no command sees it as a word.
+let args: [String] = {
+    var words = Array(CommandLine.arguments.dropFirst())
+    if let i = words.firstIndex(of: "-dataFolderPath") { words.removeSubrange(i..<min(i + 2, words.count)) }
+    return words
+}()
 let settings = AppSettings.load()
 let folder = settings.dataFolder
 logThisCommand(args, folder: folder)
@@ -47,11 +56,11 @@ case "status":
         if json {
             printJSON(["dataFolder": ["path": info.path, "state": "ready", "volumeUUID": info.volumeUUID,
                                       "freeBytes": info.freeBytes ?? -1],
-                       "accounts": accounts().map { ["id": $0.id, "email": $0.email, "trackingLabel": $0.mossLabelName] }])
+                       "accounts": accounts().map(accountJSON)])
         } else {
             let free = info.freeBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "?"
             print("data folder: \(info.path) · ready · \(free) free")
-            for a in accounts() { print("account:     \(a.email) · tracking label \(a.mossLabelName)") }
+            for a in accounts() { print("account:     \(a.isNamed ? "\(a.title) · " : "")\(a.email) · tracking label \(a.mossLabelName)") }
         }
         exit(Exit.ok.rawValue)
     case .unavailable(let path, let problem):
@@ -72,6 +81,13 @@ case "init":
     } catch {
         fail("mossmail init: \(error)", .conflict)
     }
+
+case "accounts":
+    requireFolder()
+    if args.contains("--json") { printJSON(["accounts": accounts().map(accountJSON)]) } else { print(accountLines(accounts())) }
+
+case "repair":
+    runRepair(Array(args.dropFirst()))
 
 case "filters":
     runFilters(Array(args.dropFirst()))
@@ -152,27 +168,70 @@ func parseOptions(_ words: [String]) -> (positional: [String], options: [String:
     return (pos, opts, flags)
 }
 
-/// The account the command is about: `--account`, else the only one in the data folder.
-func resolveAccount(_ options: [String: String]) -> String {
-    if let a = options["account"] { return a.contains("@") ? AccountRecord.id(for: a) : a }
-    let ids = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path + "/accounts")) ?? []).filter { $0.hasPrefix("a-") }
-    if ids.count == 1 { return ids[0] }
-    fail(ids.isEmpty ? "mossmail: no account yet; pass --account <your gmail address>"
-                     : "mossmail: several accounts; pass --account <email>", .usage)
+/// The account a command is about: the one named with --account, else the one that has the thread or draft in `ids`, else
+/// the one of the agent session this runs in, else the only one.
+func resolveAccount(_ options: [String: String], _ ids: [String] = []) -> String {
+    let all = LibraryAccounts(folder, order: accountOrder, signedInOnly: false)
+    if let text = options["account"] {
+        switch all.find(text) {
+        case .one(let a): return a.id
+        case .several(let some): fail("mossmail: \"\(text)\" could be several accounts:\n" + accountLines(some), .usage)
+        case .none: fail("mossmail: no account \"\(text)\"\n" + accountLines(all.active), .notFound)
+        }
+    }
+    if all.active.count == 1 { return all.active[0].id }
+    if all.active.isEmpty { fail("mossmail: no account yet; sign in in MOSS Mail first", .usage) }
+    for id in ids + [options["thread"]].compactMap({ $0 }) where !id.isEmpty && !id.contains("/") {
+        if let a = all.active.first(where: { a in
+            MailStore(folder: folder, accountId: a.id).loadThread(id) != nil || DraftStore(folder: folder, accountId: a.id).has(id)
+        }) { return a.id }
+    }
+    if let id = ProcessInfo.processInfo.environment["MOSSMAIL_ACCOUNT"], all.active.contains(where: { $0.id == id }) { return id }
+    fail("mossmail: several accounts; pass --account <name>:\n" + accountLines(all.active), .usage)
 }
+
+/// The person's order, from the library's settings.
+var accountOrder: [String] { UserDefaults(suiteName: AppSettings.domain)?.stringArray(forKey: "accountOrder") ?? [] }
 
 func requireFolder() {
     if case .unavailable(let path, let problem) = folder.check() {
         fail("data folder not found: \(path) (\(problem.summary))", .dataFolderMissing)
     }
+    if let why = LibraryUpdater.blocked(folder) { fail("mossmail: \(why)", .conflict) }
 }
 
-/// The accounts in the data folder, as `status` lists them: an agent with its own Gmail tool checks that both are the
-/// same account (skill gmail).
-func accounts() -> [AccountRecord] {
-    let root = folder.path + "/accounts"
-    let ids = ((try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []).filter { $0.hasPrefix("a-") }.sorted()
-    return ids.compactMap { MailStore(folder: folder, accountId: $0).loadAccount() }
+/// The accounts in the app, as `status` and `accounts` list them. An agent picks the one that fits by name and
+/// description, and one with its own Gmail tool checks that both are the same account (skill gmail).
+func accounts() -> [AccountRecord] { LibraryAccounts(folder, order: accountOrder, signedInOnly: false).active }
+
+func accountJSON(_ a: AccountRecord) -> [String: Any] {
+    ["id": a.id, "email": a.email, "name": a.name ?? "", "description": a.description ?? "", "trackingLabel": a.mossLabelName]
+}
+
+func accountLines(_ all: [AccountRecord]) -> String {
+    all.map { "  \($0.title) · \($0.email)" + (($0.description ?? "").isEmpty ? "" : " · \($0.description!)") }.joined(separator: "\n")
+}
+
+/// `mossmail repair …` (DESIGN.md §45): what the repairing agent uses.
+func runRepair(_ words: [String]) {
+    if case .unavailable(let path, let problem) = folder.check() { fail("data folder not found: \(path) (\(problem.summary))", .dataFolderMissing) }
+    let u = LibraryUpdater(folder: folder, appVersion: "mossmail")
+    guard words.count >= 2, let step = Int(words[1]), LibraryMigrations.all.contains(where: { $0.number == step }) else {
+        fail("usage: mossmail repair keep <step> <path in the library> | mossmail repair check <step>", .usage)
+    }
+    do {
+        switch words[0] {
+        case "keep" where words.count == 3:
+            let inside = folder.path + "/", path = words[2].hasPrefix(inside) ? String(words[2].dropFirst(inside.count)) : words[2]
+            try u.keepForAgent(step, path)
+            print("kept \(path) · you can change it now")
+        case "check":
+            let left = try LibraryMigrations.all.first { $0.number == step }!.missing(folder)
+            if !left.isEmpty { fail("still missing:\n" + left.map { "  " + $0 }.joined(separator: "\n"), .conflict) }
+            print("everything is right · MOSS Mail opens by itself in a moment")
+        default: fail("usage: mossmail repair keep <step> <path in the library> | mossmail repair check <step>", .usage)
+        }
+    } catch { fail("mossmail repair: \(error)", .conflict) }
 }
 
 /// `mossmail filters`: which mail is not on this Mac because the person's own Gmail filters keep it out of the inbox.
@@ -181,7 +240,7 @@ func runFilters(_ words: [String]) {
     requireFolder()
     let (pos, opts, flags) = parseOptions(words)
     guard pos.isEmpty || pos == ["list"] else { fail("mossmail filters: unknown subcommand '\(pos[0])'\n\n" + usage, .usage) }
-    let set = MailFilterStore(folder: folder, accountId: resolveAccount(opts)).load()
+    let set = MailFilterStore(folder: folder, accountId: resolveAccount(opts, pos)).load()
     if flags.contains("json") {
         printJSON(["on": set.on, "readAt": set.readAt.map { ISO8601DateFormatter().string(from: $0) } ?? NSNull(),
                    "filters": set.filters.map { f in

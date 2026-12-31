@@ -285,6 +285,14 @@ enum SessionContext {
         }
         // Thread sessions answer through .mossmail/ (summary.json); it exists so no agent needs a shell to make it.
         try fm.createDirectory(at: work.appendingPathComponent(".mossmail"), withIntermediateDirectories: true)
+        if record.kind == .repair {
+            // `mossmail` may not be on the person's PATH, or be another version's: this is the app's own, for this library.
+            func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+            let tool = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/mossmail").path, file = work.appendingPathComponent("library-repair")
+            try "#!/bin/sh\n# Written by MOSS Mail: ./library-repair keep <step> <path> | check <step>\nexec \(q(tool)) repair \"$@\" -dataFolderPath \(q(dataPaths(record).root))\n"
+                .write(to: file, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        }
         let wakeMe = work.appendingPathComponent("wake-me")
         try wakeScript.write(to: wakeMe, atomically: true, encoding: .utf8)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wakeMe.path)

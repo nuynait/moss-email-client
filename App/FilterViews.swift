@@ -118,10 +118,21 @@ extension AppModel {
 
     private func settingsWindowAction(_ chars: String, isReturn: Bool) -> Bool {
         if signOutAsk != nil { handleSignOut(chars: chars, isEscape: false, isReturn: isReturn); return true }
+        if hub.removedAsk != nil { hub.handleRemovedAsk(isEscape: false, isReturn: isReturn); return true }
+        if settingsTab.pane == .accounts {
+            if let n = Int(chars), SettingsTab.accountParts.indices.contains(n - 1) { settingsTab = SettingsTab.accountParts[n - 1]; return true }
+            if settingsTab != .mailFilters, chars != "x" || accountId == nil {
+                return accountsKey(chars, row: hub.models.firstIndex { $0 === self } ?? 0) { [hub] i in
+                    if hub.models.indices.contains(i) { MailSettingsWindow.follow(hub.models[i]) }
+                }
+            }
+        }
         switch settingsTab {
         case .mailFilters: return mail.filters.handleKey(chars, isReturn: isReturn)
         case .diagnostics: return diagnosticsKey(chars)
-        case .account where chars == "x": askSignOut(); return true
+        case .accounts, .account, .notifications, .signatures, .agentAccess:
+            if chars == "x" { askSignOut(); return true }
+            return false
         case .general where chars == "l": LoginItem.shared.toggle(); return true
         case .general where chars == "u": Updates.shared.press(); return true
         case .general where chars == "a": toggleAutomaticUpdates(); return true
@@ -307,6 +318,7 @@ private struct CleanUpLine: View {
 /// Shown once after sign-in, before the first download.
 struct FiltersStepView: View {
     @EnvironmentObject private var mail: MailController
+    @EnvironmentObject private var model: AppModel
     @ObservedObject var filters: MailFilterCenter
     @ObservedObject private var login = LoginItem.shared
 
@@ -318,20 +330,21 @@ struct FiltersStepView: View {
             Text("These are your Gmail filters that skip the inbox. With skip download on, a filter's mail isn't downloaded to this Mac. Nothing changes in Gmail: the mail is still there, your filters keep working, and f in 6:all shows it here.")
                 .font(Theme.mono(13)).foregroundStyle(Theme.dim).lineSpacing(4)
             FiltersTable(filters: filters, showsCursor: true)
-            HStack(spacing: 10) {
+            if !model.isAdding { HStack(spacing: 10) {
                 KeyCap("l")
                 Text(login.on ? "[x]" : "[ ]").foregroundStyle(login.on ? Theme.amber : Theme.dim)
                 Text("Open MOSS Mail at login").foregroundStyle(Theme.bright)
                 Text(login.error ?? "it waits in the menu bar, so new mail is there when you need it")
                     .foregroundStyle(login.error == nil ? Theme.dimmer : Theme.red)
             }
-            .font(Theme.mono(13)).padding(.top, 4)
+            .font(Theme.mono(13)).padding(.top, 4) }
             HStack(spacing: 10) {
                 Text("↩  Start the first download").font(Theme.mono(14, .semibold)).foregroundStyle(Theme.background)
                     .padding(.horizontal, 16).padding(.vertical, 8).background(Theme.amber)
                 KeyHint("space", label: "skip download"); KeyHint("a", label: "all"); KeyHint("o", label: "Gmail's filters"); KeyHint("r", label: "read again")
                 KeyHint("h", label: "guide")
             }
+            TerminalFinishLater()
             Text("You can change both any time in Settings.").font(Theme.mono(12.5)).foregroundStyle(Theme.faint)
         }
     }

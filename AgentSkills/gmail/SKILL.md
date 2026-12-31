@@ -20,7 +20,29 @@ You never talk to Google yourself and never see a token: every Gmail action is a
 
 `mossmail` is on the PATH (MOSS Mail installs it). If the shell can't find it, run
 `"/Applications/MOSS Mail.app/Contents/Helpers/mossmail"` instead. `mossmail` alone prints the full command list;
-`mossmail status --json` names the account and its tracking label.
+`mossmail status --json` names the accounts and their tracking labels.
+
+## Which account
+
+The user can have several accounts in MOSS Mail, each with a name and a description that they wrote for you:
+
+```bash
+mossmail accounts --json     # {accounts: [{id, name, description, email, trackingLabel}]}
+```
+
+- **One account:** nothing to choose, leave `--account` out.
+- **Several:** run this first. Take the account whose name and description fit the request, and pass
+  `--account <name>` with every command (`mossmail search 'invoice' --account Work --json`). The user names one ("in my
+  personal email") → that one.
+- **Start with the account that fits best, and go on to the next one only when it has nothing relevant.** Don't
+  search all of them at once. If you can't tell where to start, ask.
+- **Say which account** an answer comes from: "In Personal, the clinic wrote on 30 December …".
+- Commands with a topic or draft id find the account by themselves. A session that MOSS Mail started already has one:
+  other commands use it unless you pass `--account`.
+- `several accounts; pass --account <name>` with a list means that you have to choose.
+- **Replies** go out from the account that the mail came to; that can't be changed. **A new email**: choose by the
+  description and say which account it is from; when it isn't clear, ask before you create the draft. The user sees
+  the account in the send window and can change it there.
 
 ## 1. Look in the local copy first (always)
 
@@ -116,7 +138,7 @@ user to look at MOSS Mail if you expect it. Outcomes:
 You may have a Gmail tool of your own (a Gmail MCP server or connector). Use it **only** after exit 4 or 10, and
 **only to search and read**. The user has agreed to this: don't ask again, just say which one you used.
 
-1. It must be signed in to the same account. Take the account from `mossmail status --json` (`accounts[].email`).
+1. It must be signed in to the account you are searching (`email` in `mossmail accounts --json`).
    With your tool, find the newest **sent** mail (`in:sent`, one result) and compare the address it is from.
    Different, or you can't tell: don't use the tool.
 2. Drafts, sending, labels, archiving and tracking still go through `mossmail`, never through that tool.
@@ -262,6 +284,7 @@ A draft is safe: it stays in MOSS Mail until the user sends it. No approval is n
 ## Rules
 
 - Local copy first; Google only when needed, and ask before an all-of-Gmail search.
+- Several accounts: the best-fitting one first, and say which one you used.
 - Never read or print MOSS Mail's token files (`accounts/*/auth/`) or client files (`clients/`).
 - Never call Gmail's REST API yourself. Google's MCP server: through `mossmail`, or your own Gmail tool as section 3
   allows.

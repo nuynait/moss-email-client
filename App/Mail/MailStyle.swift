@@ -445,10 +445,11 @@ extension View {
     }
 
     func msFloating(radius: CGFloat = 14) -> some View {
-        self.background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(MS.popBg))
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(MS.line2, lineWidth: 1))
+        // The shadow is the panel's own: on the whole view, every field and button in it would cast one too.
+        self.background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(MS.popBg)
             .shadow(color: MS.shadow, radius: 28, y: 14)
-            .shadow(color: MS.shadow.opacity(0.4), radius: 4, y: 2)
+            .shadow(color: MS.shadow.opacity(0.4), radius: 4, y: 2))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(MS.line2, lineWidth: 1))
     }
 }
 

@@ -10,11 +10,9 @@ struct MossMailApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuBarView().environmentObject(delegate.model).environmentObject(delegate.model.dataFolder)
-                .environmentObject(delegate.model.mail).environmentObject(delegate.model.mail.selection)
+            MenuBarView(hub: delegate.hub)
         } label: {
-            MenuBarLabel().environmentObject(delegate.model).environmentObject(delegate.model.dataFolder)
-                .environmentObject(delegate.model.mail).environmentObject(delegate.model.mail.selection)
+            MenuBarLabel(hub: delegate.hub)
         }
         .menuBarExtraStyle(.window)
         .commands {
@@ -48,7 +46,7 @@ struct MossMailApp: App {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let model: AppModel = {
+    let hub: AccountHub = {
         // One copy works on the mail at a time. A copy that can move to Applications asks that first.
         if !MoveToApplications.applies, OtherCopy.show() { exit(0) }
         SettingsCarryOver.runAtLaunch()
@@ -56,9 +54,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         LibraryKeeper.shared.start()
         Diagnostics.started()
         ActivityLog.start()
-        return AppModel()
+        return AccountHub()
     }()
-    private lazy var mainWindow = MainWindowController(model: model)
+    /// The account on screen.
+    var model: AppModel { hub.current }
+    private lazy var mainWindow = MainWindowController(hub: hub)
     private var hotKey: GlobalHotKey?
     /// `y` was given to losing an agent's unsent text; the quit runs again without asking.
     fileprivate var quitAgreed = false
@@ -70,28 +70,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if MoveToApplications.offer() { return }
         if OtherCopy.show() { NSApp.terminate(nil); return }
         VimSession.removeLeftovers()
-        model.openMainWindow = { [weak self] in self?.mainWindow.show() }
+        hub.openMainWindow = { [weak self] in self?.mainWindow.show() }
         // Notifications show while the app is in front; a click opens its thread (in its topic, if linked).
         UNUserNotificationCenter.current().delegate = NotificationRouter.shared
-        NotificationRouter.shared.openThread = { [weak self] id in
-            guard let model = self?.model else { return }
-            model.showMainWindow()
-            model.openThread(model.mail.sessions.topicOf?(id) ?? id)
+        NotificationRouter.shared.open = { [weak self] account, thread in
+            guard let hub = self?.hub else { return }
+            let model = hub.model(account) ?? hub.current!
+            hub.openMainWindow?()
+            hub.show(model) { if let thread { model.openThread(model.mail.sessions.topicOf?(thread) ?? thread) } }
         }
-        model.isWindowInFront = { [weak self] in self?.mainWindow.isInFront ?? false }
+        hub.isWindowInFront = { [weak self] in self?.mainWindow.isInFront ?? false }
         // `mossmail send` (an agent) signals a send request; the app also looks at launch and when it comes forward.
         // A preview of a copied folder doesn't listen: the signal is for the real app.
-        if !model.mail.previewOnly { CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), Unmanaged.passUnretained(self).toOpaque(),
+        if !AccountHub.previewOnly { CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), Unmanaged.passUnretained(self).toOpaque(),
                                         { _, observer, _, _, _ in
             guard let observer else { return }
             let me = Unmanaged<AppDelegate>.fromOpaque(observer).takeUnretainedValue()
-            DispatchQueue.main.async { MainActor.assumeIsolated { me.model.draftsChangedOutside(); me.model.checkSendRequests() } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { me.hub.models.forEach { $0.draftsChangedOutside() }; me.hub.checkSendRequests() } }
         }, AppSignal.request as CFString, nil, .deliverImmediately) }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.model.checkSendRequests(); self?.model.mail.filters.appBecameActive() }
+            MainActor.assumeIsolated { self?.hub.checkSendRequests(); self?.hub.models.forEach { $0.mail.filters.appBecameActive() } }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.model.checkSendRequests() }
-        MailMenus.install(model: model)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.hub.checkSendRequests() }
+        MailMenus.install(hub: hub)
         // Opened by macOS at login, or again by an update while no window was open: only the menu bar icon.
         if Updates.restartedQuietly() || openedAtLogin {
             AppLog.shared.write(.info, "app", "opened in the menu bar")
@@ -103,8 +104,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Not part of the launch itself.
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { Updates.shared.start() }
         // A preview (`-previewOnly`) only draws the window: no wake-ups, no global key.
-        if !model.mail.previewOnly {
-            let wake = WakeCenter(sessions: model.mail.sessions) { [weak self] in self?.model.showMainWindow() }
+        if !AccountHub.previewOnly {
+            let wake = WakeCenter(sessions: { [weak self] in self?.hub.models.map(\.mail.sessions) ?? [] }) { [weak self] sessions in
+                guard let hub = self?.hub else { return }
+                hub.openMainWindow?()
+                if let m = hub.models.first(where: { $0.mail.sessions === sessions }) { hub.show(m) }
+            }
             wake.start()
             wakeCenter = wake
             if let message = UserDefaults.standard.string(forKey: "testWake") {
@@ -112,7 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             // ⌥⌘M opens the window from anywhere (DESIGN.md §23.10).
             hotKey = GlobalHotKey(keyCode: UInt32(kVK_ANSI_M), modifiers: UInt32(cmdKey | optionKey)) { [weak self] in
-                self?.model.showMainWindow()
+                self?.hub.openMainWindow?()
             }
         }
         mainWindow.scheduleShot()
@@ -130,15 +135,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // The draft editor and the agent pane get every key except the app's ⌘ shortcuts.
             let inEditor = window.firstResponder is VimTerminalView || window.firstResponder is AgentTerminalView
             let line = ActivityLog.key(event, self.model, inText: inText, inEditor: inEditor)
-            guard self.model.handle(event, inText: inText, inEditor: inEditor) else { return event }
+            guard self.hub.handle(event, inText: inText, inEditor: inEditor) else { return event }
             if let line { AppLog.info("key", line) }
-            self.model.look.noteInput(keys: true)
+            self.hub.look.noteInput(keys: true)
             return nil
         }
         // A click in the main window ends keyboard use there: the faded side comes back (Settings → General).
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             if event.window?.identifier?.rawValue == "main" {
-                self?.model.look.noteInput(keys: false)
+                self?.hub.look.noteInput(keys: false)
                 MailHintState.shared.noteMouse(event)
             }
             return event
@@ -156,7 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// (An agent that waits for the person stays in tmux over the restart.)
     private var isQuiet: Bool {
         let open = NSApp.windows.contains { ($0.isVisible || $0.isMiniaturized) && !$0.className.contains("StatusBar") }
-        return !open && !model.send.isHolding && model.compose == nil && !model.mail.sessions.hasWorkingAgent
+        return !open && hub.stage == .open && !hub.isHolding && hub.sessionsWorking == 0 && hub.models.allSatisfy { $0.compose == nil }
     }
 
     // Finder and launchers request activation in the open event. A login item or `open -g` can open in the background.
@@ -175,7 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// is removed instead of staying as an empty draft.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Text typed to an agent and not sent goes with its session: asked in the window, then the quit runs again.
-        if !quitAgreed, model.nextLibrary == nil, AgentFocus.unsent() != nil {
+        if !quitAgreed, hub.nextLibrary == nil, AgentFocus.unsent() != nil {
             model.leavingPane { [weak self] in
                 self?.quitAgreed = true
                 DispatchQueue.main.async { NSApp.terminate(nil) }
@@ -183,13 +188,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             mainWindow.show()
             return .terminateCancel
         }
-        if !model.send.isHolding, let c = model.compose {
-            if model.removeIfUntouched(c) { return .terminateNow }
+        if !hub.isHolding {
+            // Every account can have a draft open.
+            let open = hub.models.compactMap { m in m.compose.map { (m, $0) } }.filter { !$0.0.removeIfUntouched($0.1) }
+            guard !open.isEmpty else { return .terminateNow }
             final class Once { var done = false }
             let once = Once()
             let reply = { if !once.done { once.done = true; NSApp.reply(toApplicationShouldTerminate: true) } }
             Task { @MainActor in
-                await model.leave(c)
+                for (m, c) in open { await m.leave(c) }
                 reply()
             }
             // A draft that can't be read back in time (Vim not answering) doesn't hold the quit up. A run loop timer:
@@ -198,9 +205,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             RunLoop.main.add(timer, forMode: .common)
             return .terminateLater
         }
-        guard model.send.isHolding else { return .terminateNow }
         // Already on its way: the app quits when Gmail has answered.
-        guard model.send.canUndo else { return quitAfterSend() }
+        guard hub.models.contains(where: \.send.canUndo) else { return quitAfterSend() }
         let alert = NSAlert()
         alert.messageText = "An email is waiting to send"
         alert.informativeText = "It is in its 10 second hold. Send it now and quit, or stay in MOSS Mail."
@@ -208,14 +214,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
         // The hold can end while the question is open.
-        guard model.send.isHolding else { return .terminateNow }
+        guard hub.isHolding else { return .terminateNow }
         let reply = quitAfterSend()
-        model.send.sendNow()
+        hub.models.forEach { $0.send.sendNow() }
         return reply
     }
 
     private func quitAfterSend() -> NSApplication.TerminateReply {
-        model.send.quitAfterSend = { sent in NSApp.reply(toApplicationShouldTerminate: sent) }
+        // The last one that is on its way answers; one that wasn't sent keeps the app open, with its draft.
+        let sending = hub.models.filter(\.send.isHolding)
+        var left = sending.count
+        for m in sending {
+            m.send.quitAfterSend = { sent in
+                left -= 1
+                if !sent, left >= 0 { left = -1; NSApp.reply(toApplicationShouldTerminate: false) }
+                if left == 0 { NSApp.reply(toApplicationShouldTerminate: true) }
+            }
+        }
         return .terminateLater
     }
 }
@@ -223,11 +238,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 extension AppDelegate {
     /// Agents that aren't working stop with the app; the others finish in the background (DESIGN.md §43.3).
     func applicationWillTerminate(_ notification: Notification) {
-        if model.nextLibrary != nil { model.openNextLibrary() } else {
-            model.mail.sessions.stopIdleForQuit()
+        if hub.nextLibrary != nil { hub.openNextLibrary() } else {
+            hub.models.forEach { $0.mail.sessions.stopIdleForQuit() }
             LibraryKeeper.shared.save()
         }
-        ActivityLog.sumUp(model.mail)
+        hub.models.forEach { ActivityLog.sumUp($0.mail) }
         Diagnostics.ended()
     }
 }
@@ -265,11 +280,12 @@ final class GlobalHotKey {
 /// down when it closes (the app keeps only the menu bar item; DESIGN.md §23.8).
 @MainActor
 final class MainWindowController: NSObject, NSWindowDelegate {
-    private let model: AppModel
+    private let hub: AccountHub
+    private var model: AppModel { hub.current }
     private var window: NSWindow?
     private var closeAgreed = false
 
-    init(model: AppModel) { self.model = model }
+    init(hub: AccountHub) { self.hub = hub }
 
     /// The window is open, on screen and the app is active (no "not fetching" notification then, §23.11).
     var isInFront: Bool { NSApp.isActive && (window?.isKeyWindow ?? false) && (window?.occlusionState.contains(.visible) ?? false) }
@@ -285,11 +301,9 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             w.identifier = NSUserInterfaceItemIdentifier("main")
             w.isReleasedWhenClosed = false
             w.minSize = NSSize(width: 1100, height: 640)
-            w.contentView = NSHostingView(rootView: RootView()
-                .environmentObject(model).environmentObject(model.dataFolder).environmentObject(model.mail)
-                .environmentObject(model.mail.selection).environmentObject(model.look))
+            w.contentView = NSHostingView(rootView: HubRoot(hub: hub))
             w.delegate = self
-            if model.mail.previewOnly {
+            if AccountHub.previewOnly {
                 // A preview draws off to the side, invisible and click-through, so it never covers the person's work.
                 // `-previewInteractive YES` (hands-on tests of a copy) keeps a normal window, still read-only.
                 // `-previewSize 1100x640` draws it at another size (the smallest window, for the key hint bar).
@@ -306,9 +320,9 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             }
             window = w
             applyLook()
-            model.look.onChange = { [weak self] in self?.applyLook() }
+            hub.look.onChange = { [weak self] in self?.applyLook() }
         }
-        if model.mail.previewOnly, !UserDefaults.standard.bool(forKey: "previewInteractive") {
+        if AccountHub.previewOnly, !UserDefaults.standard.bool(forKey: "previewInteractive") {
             window?.orderBack(nil)
             releaseFieldFocus()
             return
@@ -345,7 +359,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     /// a taller title bar (an empty unified toolbar centres the window buttons in the tab bar).
     private func applyLook() {
         guard let w = window else { return }
-        let look = model.look
+        let look = hub.look
         if look.isMail {
             w.appearance = look.appearance.nsAppearance
             w.backgroundColor = .dynamic(0xFFFFFF, 0x191919)
@@ -372,7 +386,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
                   let host = zoom.superview else { return }
             let full = w.styleMask.contains(.fullScreen)
             let end = full ? 0 : ceil(host.convert(zoom.frame, to: nil).maxX)
-            if self.model.look.trafficLightsEnd != end { self.model.look.trafficLightsEnd = end }
+            if self.hub.look.trafficLightsEnd != end { self.hub.look.trafficLightsEnd = end }
         }
     }
 
@@ -405,7 +419,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
                     let r = sv.convert(b.frame, to: nil)
                     return "\(t.rawValue): x \(Int(r.minX))–\(Int(r.maxX))"
                 }
-                let end = "trafficLightsEnd \(self?.model.look.trafficLightsEnd ?? -1) · " + buttons.joined(separator: ", ")
+                let end = "trafficLightsEnd \(self?.hub.look.trafficLightsEnd ?? -1) · " + buttons.joined(separator: ", ")
                 try? ([end] + lines).joined(separator: "\n").write(toFile: file, atomically: true, encoding: .utf8)
             }
         }
@@ -432,7 +446,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        model.imagePreview = nil
+        hub.models.forEach { $0.imagePreview = nil }
         HTMLWeb.release()
         window?.contentView = nil
         window = nil

@@ -5,7 +5,9 @@ import Foundation
 public struct DataFolderMarker: Codable, Equatable, Sendable {
     public static let fileName = ".moss-email-root.json"
     public static let appName = "moss-email-client"
-    public static let currentFormat = 1
+    /// The number of the last step in `LibraryMigrations` (DESIGN.md §45): raised together with a new one. A version of the app
+    /// that knows a lower number doesn't open the library.
+    public static let currentFormat = 4
 
     public var app: String
     public var format: Int

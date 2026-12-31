@@ -43,14 +43,6 @@ public struct AppSettings: Equatable, Sendable {
     public var joinOnSave: Bool = true
     /// ⌘E opens a draft's text in the app's own Neovim (DESIGN.md §43.4). Off until the person turns it on.
     public var vimEditing: Bool = false
-    /// Mac notifications for arriving mail (DESIGN.md §18). Each message notifies once, under the narrowest option
-    /// that is on: a reply in a tracked thread, a reply in any thread, any new email.
-    public var notifyTrackedReplies: Bool = true
-    /// A tracked reply's notification waits for its message summary (shown in it) or for the summary to fail; at
-    /// most 20 minutes. Only while automatic message summaries are on.
-    public var notifyTrackedAfterSummary: Bool = true
-    public var notifyThreadReplies: Bool = false
-    public var notifyAllMail: Bool = false
     /// Versions kept per draft (DESIGN.md §39): the oldest goes when a new one passes the limit.
     public var keepVersions: Int = 50
 
@@ -70,10 +62,6 @@ public struct AppSettings: Equatable, Sendable {
         static let wrapOnOpen = "wrapOnOpen"
         static let joinOnSave = "joinOnSave"
         static let vimEditing = "vimEditing"
-        static let notifyTrackedReplies = "notifyTrackedReplies"
-        static let notifyThreadReplies = "notifyThreadReplies"
-        static let notifyTrackedAfterSummary = "notifyTrackedAfterSummary"
-        static let notifyAllMail = "notifyAllMail"
         static let keepVersions = "keepVersions"
     }
 
@@ -106,10 +94,6 @@ public struct AppSettings: Equatable, Sendable {
         if store.object(forKey: Key.wrapOnOpen) != nil { s.wrapOnOpen = store.bool(forKey: Key.wrapOnOpen) }
         if store.object(forKey: Key.joinOnSave) != nil { s.joinOnSave = store.bool(forKey: Key.joinOnSave) }
         if store.object(forKey: Key.vimEditing) != nil { s.vimEditing = store.bool(forKey: Key.vimEditing) }
-        if store.object(forKey: Key.notifyTrackedReplies) != nil { s.notifyTrackedReplies = store.bool(forKey: Key.notifyTrackedReplies) }
-        if store.object(forKey: Key.notifyTrackedAfterSummary) != nil { s.notifyTrackedAfterSummary = store.bool(forKey: Key.notifyTrackedAfterSummary) }
-        if store.object(forKey: Key.notifyThreadReplies) != nil { s.notifyThreadReplies = store.bool(forKey: Key.notifyThreadReplies) }
-        if store.object(forKey: Key.notifyAllMail) != nil { s.notifyAllMail = store.bool(forKey: Key.notifyAllMail) }
         let kv = store.integer(forKey: Key.keepVersions)
         if (5...500).contains(kv) { s.keepVersions = kv }
         return s
@@ -125,10 +109,6 @@ public struct AppSettings: Equatable, Sendable {
         store.set(wrapOnOpen, forKey: Key.wrapOnOpen)
         store.set(joinOnSave, forKey: Key.joinOnSave)
         store.set(vimEditing, forKey: Key.vimEditing)
-        store.set(notifyTrackedReplies, forKey: Key.notifyTrackedReplies)
-        store.set(notifyThreadReplies, forKey: Key.notifyThreadReplies)
-        store.set(notifyTrackedAfterSummary, forKey: Key.notifyTrackedAfterSummary)
-        store.set(notifyAllMail, forKey: Key.notifyAllMail)
         store.set(keepVersions, forKey: Key.keepVersions)
     }
 

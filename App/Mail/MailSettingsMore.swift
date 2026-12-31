@@ -8,23 +8,25 @@ import SwiftUI
 
 struct MSNotificationsPane: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var mail: MailController
 
     var body: some View {
-        let s = AppSettings.load()
+        let n = mail.account?.notify ?? AccountNotifications()
         let summaries = SummarySettings.autoMessages
-        let waitDimmed = !s.notifyTrackedReplies || !summaries
+        let waitDimmed = !n.trackedReplies || !summaries
         VStack(alignment: .leading, spacing: 22) {
-            SGroup("Tell me when",
-                   note: "Each email notifies once, under the narrowest option that is on: a tracked reply, then a reply, then a new email. More than three at once make one notification with the count. A click opens the thread.") {
+            SGroup(model.hub.several ? "Tell me when, in \(model.accountTitle)" : "Tell me when",
+                   note: (model.hub.several ? "Other accounts have their own switches. Each notification names its account. " : "")
+                       + "Each email notifies once. More than three at once make one notification with the count.") {
                 SRow("Someone replies in a tracked thread",
                      sub: "A new email from someone else, whatever the thread's status (finished threads aside)") {
-                    MSSwitch(s.notifyTrackedReplies, label: "Tracked thread replies") { _ in toggle(0) }
+                    MSSwitch(n.trackedReplies, label: "Tracked thread replies") { _ in toggle(0) }
                 }
                 SRow("Wait for the reply's summary",
                      sub: summaries ? "The notification waits until the message summary is written and shows it · a failed summary notifies at once · never more than 20 minutes late"
                                     : "Message summaries are off (Settings → Agents) · notifications go out at once",
                      dimmed: waitDimmed) {
-                    MSSwitch(s.notifyTrackedAfterSummary, label: "Wait for its summary") { _ in toggle(1) }
+                    MSSwitch(n.afterSummary, label: "Wait for its summary") { _ in toggle(1) }
                 }
                 .padding(.leading, 18)
                 .overlay(alignment: .topLeading) {
@@ -32,13 +34,13 @@ struct MSNotificationsPane: View {
                         .padding(.leading, 15).padding(.top, 13).opacity(waitDimmed ? 0.55 : 1)
                 }
                 SRow("Replies in any thread", sub: "A new email in a thread that already has messages, tracked or not") {
-                    MSSwitch(s.notifyThreadReplies, label: "Replies in any thread") { _ in toggle(2) }
+                    MSSwitch(n.threadReplies, label: "Replies in any thread") { _ in toggle(2) }
                 }
                 SRow("Every new email", sub: "Any email that arrives in the inbox, new threads included") {
-                    MSSwitch(s.notifyAllMail, label: "Every new email") { _ in toggle(3) }
+                    MSSwitch(n.allMail, label: "Every new email") { _ in toggle(3) }
                 }
             }
-            SGroup("Banners and sounds") {
+            SGroup(model.hub.several ? "For all accounts" : "Banners and sounds") {
                 SRow("Style, sound and badges", sub: "Set for MOSS Mail in System Settings → Notifications") {
                     MButton("Open System Settings…") {
                         let id = Bundle.main.bundleIdentifier ?? AppSettings.domain

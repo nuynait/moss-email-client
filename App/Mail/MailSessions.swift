@@ -257,7 +257,7 @@ struct MailSessionRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(title).font(MS.font(13, .semibold)).lineLimit(1)
-                    if record.kind != .thread { MTag(text: record.kind == .app ? "App" : "Setup", fg: MS.accent, bg: MS.selBg) }
+                    if record.kind != .thread { MTag(text: record.kind == .app ? "App" : record.kind == .repair ? "Library" : "Setup", fg: MS.accent, bg: MS.selBg) }
                 }
                 Text(MailAgentLabels.line(record) + " · " + MailAgentLabels.age(record.createdAt))
                     .font(MS.small).foregroundStyle(MS.muted).lineLimit(1)
@@ -345,6 +345,7 @@ struct MailSessionDetail: View {
         case .thread: parts.append(ThreadGroup.isGroupId(record.threadId ?? "") ? "linked topics" : "this thread's session")
         case .app: parts.append("app agent")
         case .googleSetup: parts.append("Google client setup")
+        case .repair: parts.append("library repair")
         }
         return parts.joined(separator: " · ")
     }
@@ -353,6 +354,7 @@ struct MailSessionDetail: View {
         switch record.kind {
         case .thread, .app: return "Not running. Its conversation is kept, and goes on from here when you open it."
         case .googleSetup: return "The setup agent isn't running. Its conversation is kept."
+        case .repair: return "This agent repaired the library. Its conversation is kept."
         }
     }
 }
@@ -470,7 +472,7 @@ extension AppModel {
             if let t = r.threadId, let row = row(t), !row.subject.isEmpty { return row.subject }
             return r.title
         case .app: return "App agent · search and writing help"
-        case .googleSetup: return r.title
+        case .googleSetup, .repair: return r.title
         }
     }
 

@@ -73,8 +73,8 @@ struct MSGeneralPane: View {
                 if let a = mail.account {
                     let on = a.trackSent == true
                     SRow("Track every email I send",
-                         sub: on ? "Sends start with the \(a.mossLabelName) label · mail you send from Gmail on the web or your phone is tracked too"
-                                 : "Sends start without the \(a.mossLabelName) label · a reply in a tracked thread keeps it") {
+                         sub: on ? "Sends start tracked · mail you send from Gmail on the web or your phone is tracked too"
+                                 : "Sends start untracked · a reply in a tracked thread keeps it") {
                         MSSwitch(on, label: "Track every email I send") { _ in model.toggleTrackSent() }
                     }
                 }
@@ -227,56 +227,19 @@ private struct LookCard: View {
 
 // MARK: Accounts
 
-struct MSAccountsPane: View {
+struct MSAccountPart: View {
+    @EnvironmentObject private var hub: AccountHub
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var mail: MailController
+    let a: AccountRecord
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            if let a = mail.account {
-                header(a)
-                labels(a)
-                MSAgentAccessGroup(access: model.agentAccess)
-                clientGroup(a)
-                SGroup("On this Mac") {
-                    SRow("Stored threads", sub: "Mail from the last 90 days, without the mail of filters with Skip download on") {
-                        Text((mail.counts[.all] ?? 0).formatted()).font(MS.body).foregroundStyle(MS.ink2).monospacedDigit()
-                    }
-                    SRow("Gmail budget", sub: "Gmail's limit on calls; the app waits when it runs low") {
-                        Text("\(Int(mail.budget.available).formatted()) of \(Int(mail.budget.capacity).formatted()) units · \(mail.budget.inFlight) in flight")
-                            .font(MS.small).foregroundStyle(MS.ink3).monospacedDigit().fixedSize()
-                    }
-                }
-            } else {
-                SGroup {
-                    SRow("Not signed in", sub: "Sign in with Google to fetch mail. The account's settings show up here after.") {
-                        MButton("Sign In with Google…", kind: .primary) {
-                            MailSettingsWindow.close()
-                            model.showMainWindow()
-                            mail.beginSignIn()
-                        }
-                    }
-                }
-            }
+            MSIdentityGroup(a: a)
+            labels(a)
+            google(a)
         }
-    }
-
-    private func header(_ a: AccountRecord) -> some View {
-        let name = a.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? NSFullUserName()
-        return HStack(spacing: 14) {
-            Avatar(name: name.isEmpty ? a.email : name, email: a.email, size: 48)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
-                    Text(name.isEmpty ? a.email : name).font(MS.font(16, .bold)).foregroundStyle(MS.ink)
-                    if mail.devReadOnly { MTag(text: "Read-only", fg: MS.warn, bg: MS.warnBg) }
-                }
-                Text("\(a.email) · \(a.googleClient == .workspace ? "Google Workspace" : "Gmail") · signed in \(Self.day(a.createdAt))")
-                    .font(MS.body).foregroundStyle(MS.muted).lineLimit(1).truncationMode(.middle)
-            }
-            Spacer(minLength: 8)
-            MButton("Sign Out…", help: "Asks whether to keep the mail on this Mac (x)") { model.askSignOut() }
-        }
-        .msCard(padding: 14, radius: 14)
+        .onAppear { hub.countSize(a.id) }
     }
 
     static func day(_ date: Date) -> String {
@@ -355,31 +318,41 @@ struct MSAccountsPane: View {
         }
     }
 
-    // MARK: Google client
+    // MARK: Google
 
-    private func clientGroup(_ a: AccountRecord) -> some View {
+    private func google(_ a: AccountRecord) -> some View {
         let kind = a.googleClient
-        let path = kind.resolvedPath
-        let own = path == kind.path
-        let added = path.flatMap { (try? FileManager.default.attributesOfItem(atPath: $0))?[.modificationDate] as? Date }
-        return SGroup("Google client", note: "The OAuth client this account signed in with. A new client means signing in again.") {
-            SRow(path == nil ? "No client file" : (own ? (kind.path as NSString).lastPathComponent : "Built into MOSS Mail"),
-                 sub: [kind == .workspace ? "Google Workspace" : "Personal Gmail", "Desktop app client",
-                       own ? added.map { "added \(Self.day($0))" } : nil].compactMap { $0 }.joined(separator: " · ")) {
-                if own, let path { MButton("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) } }
+        let path = AccountClient(folder: model.mail.dataFolder, accountId: a.id).resolved(kind)
+        let own = path != nil && path != kind.bundledPath
+        return SGroup("Google") {
+            SRow(mail.signInEnded ? "Google ended the sign-in" : "Signed in \(Self.day(a.createdAt))",
+                 sub: mail.signInEnded ? "New mail waits at Google. Mail on this Mac stays readable."
+                    : path == nil ? "Its client file is missing" : own ? "With \(kind == .workspace ? "the client file of your Workspace" : "the client file of your Gmail account")" : "With the client built into MOSS Mail",
+                 subColor: mail.signInEnded ? MS.danger : MS.muted) {
+                HStack(spacing: 6) {
+                    if own, let path { MButton("Show File", kind: .ghost, help: "Show the client file in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) } }
+                    MButton(mail.signingInAgain ? "Waiting for Google…" : "Sign In Again…", kind: mail.signInEnded ? .primary : .normal) { mail.signInAgain() }
+                        .disabled(mail.signingInAgain)
+                }
+            }
+            SRow("Mail on this Mac", sub: "\((mail.counts[.all] ?? 0).formatted()) threads: the last 90 days, and all tracked ones") {
+                Text(hub.size(a.id)).font(MS.body).foregroundStyle(MS.ink2).monospacedDigit()
+            }
+            SRow("Gmail budget", sub: "Gmail's limit on calls; the app waits when it runs low") {
+                Text("\(Int(mail.budget.available).formatted()) of \(Int(mail.budget.capacity).formatted()) units")
+                    .font(MS.small).foregroundStyle(MS.ink3).monospacedDigit().fixedSize()
             }
         }
     }
 }
 
-/// Settings → Accounts → agents reading Gmail through Google's Gmail MCP (DESIGN.md §37).
 struct MSAgentAccessGroup: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var access: AgentAccess
 
     var body: some View {
         SGroup("Agents reading Gmail",
-               note: "Agents on this Mac (Claude Code, Codex, Antigravity) read Gmail through MOSS Mail: they run mossmail, the app asks Google, and Google's approval questions show up in the app. Free up to 5,000 requests a day.") {
+               note: "Agents on this Mac (Claude Code, Codex, Antigravity) read the mail stored on this Mac, in every account. With this they also reach the rest of this Gmail: they run mossmail, the app asks Google, and Google's approval questions show up in the app. Free up to 5,000 requests a day.") {
             SRow("Google's Gmail access for agents",
                  sub: access.signedIn ? "Read-only · \(access.scope?.replacingOccurrences(of: "https://www.googleapis.com/auth/", with: "") ?? "signed in")"
                     : (access.hasClient ? "The agent client is in place · sign in once, read-only" : "Needs its own Google client, marked for AI agents")) {
@@ -430,6 +403,7 @@ struct MSAgentAccessGroup: View {
     private func openStep() {
         MailSettingsWindow.close()
         access.reload()
+        model.hub.show(model)
         model.agentStep = true
         model.showMainWindow()
     }

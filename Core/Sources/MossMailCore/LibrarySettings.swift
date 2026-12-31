@@ -8,13 +8,14 @@ import Foundation
 /// the preferences, `keep` writes the preferences' changes back.
 public final class LibrarySettings {
     public static let fileName = "settings.json"
+    static let damagedName = "settings.damaged.json"
 
     /// A new setting goes here, unless it is about the Mac (window places, open at login, where agent tools are).
     static let names: Set<String> = [
         "look", "appearance", "mailShowList", "trackedByStatus", "dimInactiveSide", "inlineImages",
         "replyWindow", "fetchForegroundSeconds", "fetchBackgroundSeconds",
         "wrapWidth", "wrapOnOpen", "joinOnSave", "vimEditing", "keepVersions",
-        "notifyTrackedReplies", "notifyTrackedAfterSummary", "notifyThreadReplies", "notifyAllMail",
+        "accountOrder", "accountLast", "addAccountInSwitcher",
         "autoSummary", "autoMessageSummaries", "messageSummariesSince", "summaryAgent", "summaryModel", "summaryEffort",
         "agentLast", "loginKind",
     ]
@@ -74,8 +75,15 @@ public final class LibrarySettings {
         guard data != last else { return }
         do {
             let file = folder.path + "/" + Self.fileName
+            let known = Self.read(file)
+            // A file that can't be read is put aside, not written over: somebody may want to look at it.
+            if known == nil, FileManager.default.fileExists(atPath: file) {
+                AppLog.warn("library", "\(Self.fileName) could not be read; it is kept as \(Self.damagedName)")
+                try? FileManager.default.removeItem(atPath: folder.path + "/" + Self.damagedName)
+                try FileManager.default.moveItem(atPath: file, toPath: folder.path + "/" + Self.damagedName)
+            }
             // What a newer version of the app put there stays.
-            var all = (Self.read(file) ?? [:]).filter { !Self.belongs($0.key) }
+            var all = (known ?? [:]).filter { !Self.belongs($0.key) }
             all.merge(values) { _, new in new }
             let text = Self.encode(["version": 1, "settings": Self.plain(all)])
             if FileManager.default.contents(atPath: file) != text { try folder.write(text, to: file) }
@@ -91,7 +99,7 @@ public final class LibrarySettings {
         for (key, value) in values where Self.belongs(key) {
             if Self.dates.contains(key) {
                 if let date = (value as? String).flatMap(Self.date) { store.set(date, forKey: key) }
-            } else if value is String || value is NSNumber {
+            } else if value is String || value is NSNumber || value is [String] {
                 store.set(value, forKey: key)
             }
         }

@@ -12,7 +12,16 @@ public struct AgentGmail: Sendable {
     }
 
     public var paths: DataPaths { DataPaths(root: folder.path) }
-    public var hasClient: Bool { FileManager.default.fileExists(atPath: paths.agentClient) }
+    /// The account's own agent client.
+    public var ownClient: String { AccountClient(folder: folder, accountId: accountId).agentPath }
+    /// Its own, else the one that came with a Workspace's client file: that works for everyone in the organization.
+    public var clientPath: String? {
+        if FileManager.default.fileExists(atPath: ownClient) { return ownClient }
+        guard MailStore(folder: folder, accountId: accountId).loadAccount()?.googleClient != .personal,
+              FileManager.default.fileExists(atPath: paths.agentClient) else { return nil }
+        return paths.agentClient
+    }
+    public var hasClient: Bool { clientPath != nil }
     public var token: TokenFile.Stored? { TokenFile.load(folder: folder, accountId: accountId, kind: .agent) }
     public var isSignedIn: Bool { hasClient && token != nil }
 
@@ -30,19 +39,19 @@ public struct AgentGmail: Sendable {
         }
     }
 
-    /// Copies a downloaded client file into the data folder (0600). Only Desktop app clients work here.
+    /// Copies a downloaded client file into the account's folder (0600). Only Desktop app clients work here.
     public func installClient(from path: String) throws {
         guard OAuthClientConfig.isDesktopClient(path: path) else { throw AuthError.badClient(path) }
         _ = try OAuthClientConfig.load(path: path)
         guard let data = FileManager.default.contents(atPath: path) else { throw AuthError.noClient(path) }
-        try DataPaths.makePrivate(paths.clients)
-        try folder.write(data, to: paths.agentClient)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: paths.agentClient)
+        try DataPaths.makePrivate(TokenFile.dir(folder: folder, accountId: accountId))
+        try folder.write(data, to: ownClient)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ownClient)
     }
 
     public func clientConfig() throws -> OAuthClientConfig {
-        guard hasClient else { throw Problem.noClient(paths.agentClient) }
-        return try OAuthClientConfig.load(path: paths.agentClient)
+        guard let path = clientPath else { throw Problem.noClient(ownClient) }
+        return try OAuthClientConfig.load(path: path)
     }
 
     public func client(endpoint: GmailMCPClient.Endpoint = .v1) throws -> GmailMCPClient {

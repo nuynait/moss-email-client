@@ -204,8 +204,9 @@ struct MailThreadActions: View {
         let session = mail.sessions.session(for: id)
         HStack(spacing: 6) {
             if showsBack {
-                MButton(MailTabs.titles[max(0, min(MailTabs.titles.count - 1, vm.returnTab - 1))], icon: "chevron.left",
-                        help: "Back to the list (esc)") { model.closeThread() }
+                let global = model.cameFromGlobal(id)
+                MButton(global ? "Global Search" : MailTabs.titles[max(0, min(MailTabs.titles.count - 1, vm.returnTab - 1))], icon: "chevron.left",
+                        kind: global ? .soft : .normal, help: global ? "Back to the global search (esc)" : "Back to the list (esc)") { model.closeThread() }
                 Rectangle().fill(MS.line2).frame(width: 1, height: 18).padding(.horizontal, 2)
             }
             MButton("Archive", icon: "archivebox", help: tracked && !(st?.status.isFinished ?? true)
@@ -245,7 +246,7 @@ struct MailThreadActions: View {
         .background(MS.bg)
     }
 
-    private var showsBack: Bool { !look.showList || AppModel.mailbox(forTab: vm.returnTab) == nil }
+    private var showsBack: Bool { !look.showList || model.cameFromGlobal(vm.threadId) || AppModel.mailbox(forTab: vm.returnTab) == nil }
 
     private func refreshSoon() {
         Task {

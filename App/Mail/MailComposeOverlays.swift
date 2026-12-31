@@ -111,6 +111,7 @@ struct MailAgentReview: View {
     var body: some View {
         let who = (confirm.requestedBy ?? "agent").capitalizedFirst
         VStack(alignment: .leading, spacing: 0) {
+            if model.hub.several { MailSendBand(confirm: confirm) }
             // The header band (AI pink): who asks, the kind of email, where it comes from.
             HStack(alignment: .center, spacing: 13) {
                 Avatar(name: who, size: 36)
@@ -134,6 +135,14 @@ struct MailAgentReview: View {
         .frame(maxWidth: Self.maxWidth)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .msFloating(radius: 16)
+        .overlay {
+            if confirm.picking != nil {
+                Color.clear.contentShape(Rectangle()).onTapGesture(perform: model.pickSendAccount)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if let row = confirm.picking { MailSendAccountMenu(row: row).padding(.top, 60).padding(.trailing, 28) }
+        }
         // After the background: the frame may be larger than the sheet (it centers it); the sheet stays its size.
         .frame(maxHeight: Self.maxHeight)
         .padding(Self.margin)
@@ -159,17 +168,18 @@ struct MailAgentReview: View {
             MailSentPage(confirm: confirm, maxHeight: .infinity, scrolls: true, asText: !model.reviewAsSent)
             HStack(spacing: 7) {
                 Image(systemName: "arrow.uturn.backward").font(MS.font(11, .semibold))
-                Text("Nothing goes out until you press Send, and then it waits 10 seconds, so you can still undo.")
+                Text("Waits 10 seconds after Send, so you can still undo.")
             }
             .font(MS.small).foregroundStyle(MS.muted)
             .padding(.top, 14).padding(.bottom, 18)
             HStack(spacing: 8) {
                 Spacer(minLength: 16)
-                MButton("Don't send", small: false, help: "Don't send · \(who) is told (esc)") { model.declineSendRequest(edit: false) }
-                MButton("Edit first", icon: "pencil", small: false, help: "Open it in the draft to change it · not sent (e)") {
+                MButton("Don't Send", small: false, help: "Don't send · \(who) is told (esc)") { model.declineSendRequest(edit: false) }
+                MButton("Edit First", icon: "pencil", small: false, help: "Open it in the draft to change it · not sent (e)") {
                     model.declineSendRequest(edit: true)
                 }
-                MButton("Send", icon: "paperplane.fill", kind: .primary, small: false, help: "Send (↩) · 10 seconds to undo (u)") { model.confirmSend() }
+                MButton(model.hub.several ? "Send from \(model.accountTitle)" : "Send", icon: "paperplane.fill", kind: .primary, small: false,
+                        help: "Send (↩) · 10 seconds to undo (u)", logName: "Send") { model.confirmSend() }
             }
         }
     }
@@ -178,8 +188,8 @@ struct MailAgentReview: View {
         var parts: [String] = []
         if let t = confirm.threadSubject { parts.append("From the “\(DraftGroup.topic(t))” session") }
         let when = MailWhen.short(confirm.record.updatedAt).lowercased()
-        parts.append("draft written " + (when == "now" ? "just now" : when))
-        return parts.joined(separator: " · ") + "."
+        parts.append((parts.isEmpty ? "Draft" : "draft") + " written " + (when == "now" ? "just now" : when))
+        return parts.joined(separator: " · ")
     }
 
     private var stats: String {
@@ -200,6 +210,7 @@ struct MailEnvelope: View {
     var body: some View {
         let r = confirm.record
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 13) {
+            if !agent, model.hub.several { row("From") { MailFromAccount() } }
             row("To") { people(r.toAddresses) }
             if !r.cc.isEmpty { row("Cc") { people(r.ccAddresses) } }
             if !r.bcc.isEmpty { row("Bcc") { people(r.bccAddresses) } }
@@ -477,7 +488,7 @@ extension AppModel {
             c.body = body
             confirm = c
             if let open = compose, open.record.draftId == r.draftId { open.reloadFromDisk() }
-            mail.notice = next.map { "signature · \($0.name)" } ?? "no signature"
+            hub.current.mail.notice = next.map { "signature · \($0.name)" } ?? "no signature"
         } catch {
             mail.failed("drafts", "signature: \(error)")
         }
@@ -867,23 +878,27 @@ enum MailLineDiff {
 /// The 10 s hold as a floating bar (Undo, Send now, a bar that runs down), then "Sent". A send that was interrupted
 /// is told by the notice toast and marked on the draft.
 struct MailSendToasts: View {
-    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var hub: AccountHub
 
     var body: some View {
-        MailSendToast(send: model.send, preview: MailComposePreview.shared)
+        // An email goes out from its account, whichever is on screen.
+        VStack(spacing: 0) {
+            ForEach(hub.models) { m in MailSendToast(model: m, send: m.send, preview: MailComposePreview.shared) }
+        }
     }
 }
 
 struct MailSendToast: View {
+    let model: AppModel
     @ObservedObject var send: SendController
     @ObservedObject var preview: MailComposePreview
-    @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var mail: MailController
+    @EnvironmentObject private var hub: AccountHub
     @State private var last: SendController.Hold?
     @State private var people = ""
 
-    private var hold: SendController.Hold? { preview.hold ?? send.hold }
-    private var stamp: SendController.Stamp? { preview.stamp ?? send.stamp }
+    private var isOnScreen: Bool { model === hub.current }
+    private var hold: SendController.Hold? { (isOnScreen ? preview.hold : nil) ?? send.hold }
+    private var stamp: SendController.Stamp? { (isOnScreen ? preview.stamp : nil) ?? send.stamp }
 
     var body: some View {
         ZStack {
@@ -912,8 +927,11 @@ struct MailSendToast: View {
                 Image(systemName: "paperplane.fill").font(MS.font(15)).foregroundStyle(MS.accent)
                     .frame(width: 32, height: 32).background(Circle().fill(MS.selBg))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Sending “\(h.subject)”").font(MS.font(13, .semibold)).foregroundStyle(MS.ink).lineLimit(1)
-                    Text("\(people.isEmpty ? h.recipients : people) · \(h.leaving ? "on its way" : "in \(left) second\(left == 1 ? "" : "s")")")
+                    Text(hub.several ? "Sending from \(model.accountTitle)" : "Sending “\(h.subject)”").font(MS.font(13, .semibold)).foregroundStyle(MS.ink).lineLimit(1)
+                    HStack(spacing: 0) {
+                        Text(hub.several ? h.subject : (people.isEmpty ? h.recipients : people)).truncationMode(.tail)
+                        Text(" · \(h.leaving ? "on its way" : "in \(left) second\(left == 1 ? "" : "s")")").fixedSize()
+                    }
                         .font(MS.small).foregroundStyle(MS.muted).lineLimit(1)
                         .contentTransition(.numericText(countsDown: true))
                         .animation(MS.quick, value: left)
@@ -942,7 +960,7 @@ struct MailSendToast: View {
             }
             .frame(height: 3)
         }
-        .frame(width: 540)
+        .frame(width: hub.several ? 600 : 540)
         .msFloating(radius: 14)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
@@ -952,11 +970,11 @@ struct MailSendToast: View {
             Image(systemName: "checkmark").font(MS.font(14, .bold)).foregroundStyle(MS.ok)
                 .frame(width: 32, height: 32).background(Circle().fill(MS.okBg))
             VStack(alignment: .leading, spacing: 2) {
-                Text("Sent").font(MS.font(13, .semibold)).foregroundStyle(MS.ink)
+                Text(hub.several ? "Sent from \(model.accountTitle)" : "Sent").font(MS.font(13, .semibold)).foregroundStyle(MS.ink)
                 Text(sentDetail(s)).font(MS.small).foregroundStyle(MS.muted).lineLimit(1)
             }
             Spacer(minLength: 8)
-            MButton("View", kind: .link, help: "Open Sent (5)") { model.goTab(5) }
+            MButton("View", kind: .link, help: "Open Sent (5)") { hub.show(model) { model.goTab(5) } }
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
         .frame(width: 400)
@@ -974,7 +992,7 @@ struct MailSendToast: View {
 
     /// "to Sam Ortiz and 2 others", read once per hold from the draft.
     private func names(_ h: SendController.Hold) -> String {
-        guard let r = mail.drafts?.load(h.draftId) else { return "" }
+        guard let r = model.mail.drafts?.load(h.draftId) else { return "" }
         let all = r.toAddresses + r.ccAddresses + r.bccAddresses
         guard let first = all.first else { return "" }
         let n = all.count - 1

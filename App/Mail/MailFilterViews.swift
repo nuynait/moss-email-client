@@ -235,11 +235,12 @@ struct MailFiltersStep: View {
                 if let p = filters.problem { Text(p).font(MS.small).foregroundStyle(MS.danger) }
             }
         } footer: {
+            MailFinishLater()
             MailGuideButton(id: "mail-filters")
             Text("You can change this any time in Settings.").font(MS.small).foregroundStyle(MS.muted)
             Spacer()
             MButton("Start Download", icon: "arrow.down.circle", kind: .primary, small: false, help: "Start the first download (↩)", key: "↩") {
-                flow.firstDownload = true
+                mail.firstDownload = true
                 mail.finishFiltersStep()
             }
         }

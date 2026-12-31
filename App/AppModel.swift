@@ -22,7 +22,7 @@ final class AppModel: ObservableObject {
         var tracked: Bool
         var requestedBy: String?
         /// The tracking label on this email (`⇧L`): after sending, the thread is tracked (true) or not (false).
-        /// Starts on for a thread already tracked, otherwise from Settings → Account → Track sent emails.
+        /// Starts on for a thread already tracked, otherwise from Settings → Track every email I send.
         var track = false
         /// "Done" or "Cancelled" when the thread is finished (it stays finished when sent with the label on).
         var finished: String?
@@ -33,6 +33,8 @@ final class AppModel: ObservableObject {
         var threadSubject: String?
         var quoted: StoredMessage?
         var attachments: [(name: String, bytes: Int64)] = []
+        /// Change Account is open, with this row under the cursor (AccountSending.swift).
+        var picking: Int?
     }
     /// Scrolls the full send review's body.
     let reviewScroller = ScrollDriver()
@@ -40,16 +42,18 @@ final class AppModel: ObservableObject {
     @Published var reviewAsSent = false
 
     enum SettingsTab: Int, CaseIterable {
-        // The app's settings, then the account's (each account will have its own group, DESIGN.md §38).
-        case general, sessions, editor, notifications, mailFilters, integrations, diagnostics, account, signatures
+        // The app's settings, the accounts, then those of the account on screen (DESIGN.md §46).
+        case general, sessions, editor, integrations, diagnostics, accounts, account, notifications, signatures, mailFilters, agentAccess
 
-        /// Belongs to the signed-in account rather than to the app.
-        var isAccount: Bool { self == .account || self == .signatures }
+        /// Belongs to one account rather than to the app.
+        var isAccount: Bool { rawValue >= Self.account.rawValue }
 
         var title: String {
             switch self {
             case .general: return "General"
+            case .accounts: return "Accounts"
             case .account: return "Account"
+            case .agentAccess: return "Agent access"
             case .sessions: return "Sessions"
             case .editor: return "Editor"
             case .notifications: return "Notifications"
@@ -78,6 +82,9 @@ final class AppModel: ObservableObject {
     @Published var agentPicker: AgentPicker?
     @Published var settingsTab: SettingsTab = .general
     @Published var generalRow: GeneralRow = .dataFolder
+    /// Settings → Accounts in the Terminal look: the row the keys are on, and the name or description being changed.
+    @Published var accountsRow = 0
+    @Published var accountEdit: AccountEdit?
     /// Settings → Notifications: 0 tracked replies, 1 wait for the summary, 2 replies in any thread, 3 every email.
     @Published var notificationsRow = 0
     /// Rows of Settings → Editor and Settings → Sessions, in keyboard order.
@@ -290,11 +297,13 @@ final class AppModel: ObservableObject {
     /// `y` was given to losing an agent's unsent text; the action behind it runs without asking again.
     private var leavingAgreed = false
     /// The window's look (Mail or Terminal), appearance and the Mail look's layout (DESIGN.md §41).
-    let look = LookPrefs()
+    let look: LookPrefs
     /// ⌘K: the command list.
     @Published var paletteOpen = false
     /// The list tab to return to from `8:search`.
     var lastListTab = 1
+    /// The open thread was opened from the global search.
+    var foundFrom: FoundFrom?
 
     let dataFolder: DataFolderMonitor
     let mail: MailController
@@ -304,10 +313,13 @@ final class AppModel: ObservableObject {
     let groups: GroupCenter
     /// Agent access: the Gmail MCP relay, Google's approvals and today's quota (DESIGN.md §37).
     let agentAccess: AgentAccess
-    /// The agent-access step: after a fresh Google sign-in, or `g` in Settings → Account.
+    /// The agent-access step: after a fresh Google sign-in, or `g` in Settings → Agent access.
     @Published var agentStep = false
     /// The setup's Agent tools step, after agent access (AgentTools.swift).
     @Published var toolsStep = false
+    /// The setup's name step (AccountSetup.swift).
+    var keptNameForm: AccountForm?
+    @Published var nameFormShown = false
     /// The sign-out dialog (SignOut.swift).
     @Published var signOutAsk: SignOutAsk?
     private(set) lazy var tools: AgentTools = {
@@ -318,18 +330,22 @@ final class AppModel: ObservableObject {
         return t
     }()
     private var forwards: Set<AnyCancellable> = []
-    /// The library that opens after this quit (Library.swift).
-    var nextLibrary: String?
-    /// Set by the app delegate: opens (or brings forward) the main window.
+    unowned let hub: AccountHub
+    /// This account is the one in the window (DESIGN.md §46).
+    var isOnScreen = false
+    var accountId: String? { mail.accountId }
+    /// Set by the hub: opens (or brings forward) the main window.
     var openMainWindow: (() -> Void)?
     var isWindowInFront: () -> Bool = { false }
 
-    init() {
-        let s = AppSettings.load()
-        settings = s
-        let folder = DataFolderMonitor(path: s.dataFolderPath)
+    /// `first`: the one the launch arguments of tests and screenshots are for.
+    init(hub: AccountHub, accountId: String?, first: Bool) {
+        self.hub = hub
+        settings = AppSettings.load()
+        look = hub.look
+        let folder = hub.folder
         dataFolder = folder
-        let mailController = MailController(folder: folder, settings: { AppSettings.load() })
+        let mailController = MailController(folder: folder, accountId: accountId, settings: { AppSettings.load() })
         mail = mailController
         send = SendController(mail: mailController)
         tracking = TrackingCenter(mail: mailController)
@@ -365,21 +381,18 @@ final class AppModel: ObservableObject {
             NSApp.activate(ignoringOtherApps: true)
             DispatchQueue.main.async { NSApp.keyWindow?.makeFirstResponder(nil) }
         }
+        mailController.onAccount = { [weak self] id in self.map { $0.hub.signedIn($0, as: id) } ?? true }
+        mailController.trackSent = { [weak hub] in hub?.models.compactMap { $0.mail.account?.trackSent }.first }
         mailController.onSignedIn = { [weak self] in
             guard let self else { return }
             self.agentAccess.reload()
             if !self.agentAccess.signedIn { self.agentStep = true }
             // The rest of the setup, once per account.
-            if self.mail.accountState == .filtersStep { self.tools.reload(); self.toolsStep = true }
+            if self.mail.accountState == .filtersStep, !self.isAdding { self.tools.reload(); self.toolsStep = true }
         }
         mail.sessions.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &forwards)
         mail.openDraft = { [weak self] in self?.compose?.record.draftId }
         mail.onDraftsSettled = { [weak self] in self?.reloadDrafts() }
-        LibraryKeeper.shared.onLoaded = { [weak self] in
-            guard let self else { return }
-            self.settings = AppSettings.load()
-            self.look.reload()
-        }
         // The Mail look's thread beside the list follows the selection, the screen and new mail.
         // Marked as loading in the same moment the selection moves, so the right side never draws the new row
         // without its thread (MailWorkspace.detail keeps the shown thread until it comes).
@@ -396,7 +409,10 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             self.summaries.autoSummarize(self.tracking)
         }
-        send.reopen = { [weak self] id in self?.openDraft(id) }
+        send.reopen = { [weak self] id in
+            guard let self else { return }
+            self.hub.show(self) { self.openDraft(id) }
+        }
         // A crash or quit during a send hold sent nothing; those drafts say so (§23.3).
         // The drafts list is read once here and kept current after (every app change reloads it, and `mossmail draft`
         // signals the app): the Drafts count and each thread's draft card come from it, not from the disk.
@@ -422,6 +438,9 @@ final class AppModel: ObservableObject {
                 self.mail.notice = "signed in · the setup agent session is done and deleted"
             }
         }.store(in: &forwards)
+        filterTab = currentTab
+        mail.rowFilter = rowFilter(forTab: currentTab)
+        guard first else { return }
         // For screenshots and tests: `open "MOSS Mail.app" --args -startScreen settings` (or 1…8).
         if let start = UserDefaults.standard.string(forKey: "startScreen") {
             if start == "settings" { screen = .settings(returnTo: 1) } else if let n = Int(start), (1...9).contains(n) { screen = .tab(n) }
@@ -430,7 +449,6 @@ final class AppModel: ObservableObject {
         // so it is set here for the tab the app opens on.
         filterTab = currentTab
         mail.rowFilter = rowFilter(forTab: currentTab)
-        if folder.state.isReady { mail.loadAccount() }
         // Screenshots and tests: `-startThread <id>`, `-startOverlay help`, `-startSearch <query>`.
         let d = UserDefaults.standard
         if ["startThread", "startOverlay", "startSearch", "startReply", "startDraft", "testSummarize", "renderIcons", "startScreen", "startSettings", "startConfirm", "renderMenu"].contains(where: { d.string(forKey: $0) != nil }) {
@@ -450,7 +468,7 @@ final class AppModel: ObservableObject {
             }.store(in: &forwards)
             // A first launch (no folder yet) or a signed-out copy never gets ready: the script starts anyway.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-                guard let self, self.isPaused || self.mail.accountState == .signedOut else { return }
+                guard let self, self.isPaused || self.mail.accountState == .signedOut || self.hub.update.covers else { return }
                 UIScript.startIfAsked(self)
             }
         }
@@ -476,6 +494,40 @@ final class AppModel: ObservableObject {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.applyAgentTestArguments() }
             }.store(in: &forwards)
         }
+    }
+
+    /// Another account comes on the screen. What takes every key and belongs to the moment is closed; the rest stays.
+    func leftScreen() {
+        isOnScreen = false
+        paletteOpen = false
+        showHelp = false
+        goPending = false
+        zPending = false
+        MailHintState.shared.clearUndo()
+    }
+
+    func cameOnScreen() {
+        isOnScreen = true
+        settingsLoaded()
+        queuePeek()
+        reloadDrafts()
+        // Off the screen it fetches less often.
+        if let last = mail.lastFetchAt, Date().timeIntervalSince(last) > 20 { mail.fetchSoon() }
+    }
+
+    /// The library's settings, which every account shares, were read again or changed in another one.
+    func settingsLoaded() {
+        let now = AppSettings.load()
+        if now != settings { settings = now }
+    }
+
+    /// Tracked emails that need the person: a new response, or a reply owed.
+    var attention: Int { tracking.newResponses.count + tracking.repliesOwed.count }
+
+    /// `u` would undo here: no dialog, no setup, no Settings.
+    var takesUndo: Bool {
+        if case .settings = screen { return false }
+        return noDialog && mail.accountState == .ready && !agentStep && !paletteOpen && !showHelp && imagePreview == nil
     }
 
     private func applyAgentTestArguments() {
@@ -545,8 +597,7 @@ final class AppModel: ObservableObject {
         if let file = d.string(forKey: "renderMenu") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
                 guard let self else { return }
-                let view = MenuBarView().environmentObject(self).environmentObject(self.dataFolder).environmentObject(self.mail)
-                    .environmentObject(self.mail.selection)
+                let view = MenuBarView(hub: self.hub)
                 let r = ImageRenderer(content: view)
                 r.scale = 2
                 if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
@@ -574,6 +625,7 @@ final class AppModel: ObservableObject {
         // Tests: -startSettings <tab title, e.g. signatures> opens Settings on that tab.
         if let t = d.string(forKey: "startSettings"), let tab = SettingsTab.allCases.first(where: { $0.title.lowercased() == t.lowercased() }) {
             openSettings(); settingsTab = tab
+            MailSettingsWindow.shown?.settingsTab = tab
             if tab == .signatures { loadSignatures() }
         }
         // Tests: -testLink a,b,c starts link mode on a and checks b, c; -testLinkFinish YES then presses ↩;
@@ -767,18 +819,22 @@ final class AppModel: ObservableObject {
             case .mailFilters: return "settingsFilters"
             case .integrations: return "settingsIntegrations"
             case .diagnostics: return "settingsDiagnostics"
+            case .accounts: return "settingsAccounts"
             case .account: return "settingsAccount"
+            case .agentAccess: return "settingsAccess"
             case .signatures: return "settingsSignatures"
             }
         case .tab(let n):
             switch mail.accountState {
             case .signedOut, .signingIn, .failed: return "signIn"
+            case .filtersStep where nameStep, .ready where nameStep: return "nameStep"
             case .filtersStep where agentStep: return "agentAccess"
             case .filtersStep: return toolsStep ? "agentTools" : "filtersStep"
             default: break
             }
             if agentStep { return "agentAccess" }
             if link != nil { return "link" }
+            if n == 8, hub.globalOpen { return "globalSearch" }
             if n == 8 || mail.searchActive { return "searchTab" }
             if !mail.marked.isEmpty, Self.mailbox(forTab: n) != nil { return "marked" }
             if groupView != nil { return "topicList" }
@@ -808,10 +864,11 @@ final class AppModel: ObservableObject {
         switch mail.accountState {
         case .signedOut, .signingIn, .failed: return ("LOGIN", Theme.amber)
         case .storageFailed(_, let inaccessible): return (inaccessible ? "FOLDER" : "INDEX", Theme.red)
+        case .filtersStep where nameStep, .ready where nameStep: return ("NAME", Theme.amber)
         case .filtersStep: return (agentStep ? "AGENTS" : toolsStep ? "TOOLS" : "FILTERS", Theme.amber)
         default: break
         }
-        if mail.isStalled && !mail.bannerHidden { return ("STALLED", Theme.red) }
+        if mail.showsBanner { return ("STALLED", Theme.red) }
         if vimEditing { return ("VIM", Theme.green) }
         if case .draft = screen { return ("DRAFT", Theme.amber) }
         if send.isHolding { return ("SENDING", Theme.amber) }
@@ -981,6 +1038,7 @@ final class AppModel: ObservableObject {
 
     private func closeThreadNow() {
         guard case .thread(let id, let n) = screen else { return }
+        if backToGlobal(id, tab: n) { threadVM = nil; return }
         // Mail look with the list showing: the thread stays on the right; the keys go back to the list.
         if look.isMail, look.showList, let vm = threadVM, vm.returnTab == n { peekVM = vm; peekRowDate = mail.rows.first { $0.id == id }?.lastDate }
         screen = .tab(n)
@@ -1010,6 +1068,7 @@ final class AppModel: ObservableObject {
     }
 
     private func updatePeek() {
+        guard isOnScreen else { return }
         guard let id = peekWanted else {
             peekTask?.cancel()
             if peekLoading != nil { peekLoading = nil }
@@ -1061,7 +1120,7 @@ final class AppModel: ObservableObject {
         // An agent's request that was withdrawn (draft deleted or no longer asking to send) closes its review.
         if let c = confirm, c.full, !draftList.contains(where: { $0.draftId == c.record.draftId && $0.status == .sendRequested }) {
             confirm = nil
-            mail.notice = "send request withdrawn · \(c.requestedBy ?? "the agent")"
+            hub.current.mail.notice = "send request withdrawn · \(c.requestedBy ?? "the agent")"
             DispatchQueue.main.async { [weak self] in self?.checkSendRequests() }
         }
     }
@@ -1245,24 +1304,23 @@ final class AppModel: ObservableObject {
         withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) { confirm = c }
     }
 
-    /// Settings → Account → `⇧L`: whether sends start with the tracking label (and mail sent elsewhere is tracked).
+    /// Whether sends start with the tracking label (and mail sent elsewhere is tracked): one switch for all accounts.
     func toggleTrackSent() {
-        guard var a = mail.account else { return }
-        a.trackSent = !(a.trackSent ?? false)
-        do {
-            try mail.saveAccount(a)
-            mail.notice = a.trackSent == true ? "sent emails are tracked by default" : "sent emails are not tracked by default"
-        } catch {
-            mail.failed("settings", "not saved: \(error)")
+        let on = !(mail.account?.trackSent ?? false)
+        for m in hub.models {
+            guard var a = m.mail.account, a.trackSent != on else { continue }
+            a.trackSent = on
+            do { try m.mail.saveAccount(a) } catch { mail.failed("settings", "not saved: \(error)"); return }
         }
+        mail.notice = on ? "sent emails are tracked by default" : "sent emails are not tracked by default"
     }
 
     /// Send requests from `mossmail send` (an agent): the oldest is shown, full, with the app in front. Called on the
     /// CLI's signal, at launch, when the app comes forward, and after a confirm closes.
-    func checkSendRequests() {
-        guard confirm == nil, let drafts = mail.drafts else { return }
-        let waiting = drafts.list().filter { $0.status == .sendRequested && $0.recipientCount > 0 }.sorted { $0.updatedAt < $1.updatedAt }
-        guard let r = waiting.first else { return }
+    func checkSendRequests() { hub.checkSendRequests() }
+
+    func showSendRequest(_ r: DraftRecord, track: Bool? = nil, forward: Bool = true) {
+        guard let drafts = mail.drafts else { return }
         var c = withTracking(SendConfirm(record: r, body: drafts.body(r.draftId), tracked: false, requestedBy: r.sendRequestedBy ?? "agent"))
         c.threadSubject = r.threadId.flatMap { mail.thread($0)?.0.subject }
         if let q = r.quotedMessageId, let t = r.threadId {
@@ -1272,12 +1330,13 @@ final class AppModel: ObservableObject {
             let size = (try? FileManager.default.attributesOfItem(atPath: drafts.dir(r.draftId) + "/" + rel)[.size] as? Int64) ?? 0
             return ((rel as NSString).lastPathComponent, size ?? 0)
         }
+        if let track { c.track = track }
         confirm = c
+        guard forward, !AccountHub.previewOnly else { return }
         showMainWindow()
         NSApp.activate(ignoringOtherApps: true)
         // Keys go to the review, not to a draft editor or a field that had focus.
         DispatchQueue.main.async { NSApp.keyWindow?.makeFirstResponder(nil) }
-        if waiting.count > 1 { mail.notice = "\(waiting.count - 1) more send request\(waiting.count == 2 ? "" : "s") after this one" }
     }
 
     /// `esc` on an agent's request: not sent; the draft goes back to a draft and `mossmail send` answers "declined".
@@ -1287,7 +1346,7 @@ final class AppModel: ObservableObject {
         confirm = nil
         try? mail.drafts?.setStatus(c.record.draftId, .draft, declined: edit ? "edit" : "no")
         reloadDrafts()
-        if edit { openDraft(c.record.draftId) } else { mail.notice = "not sent · \(c.requestedBy ?? "the agent") is told it was declined" }
+        if edit { hub.show(self) { self.openDraft(c.record.draftId) } } else { hub.current.mail.notice = "not sent · \(c.requestedBy ?? "the agent") is told it was declined" }
         DispatchQueue.main.async { [weak self] in self?.checkSendRequests() }
     }
 
@@ -1296,7 +1355,7 @@ final class AppModel: ObservableObject {
     func swapReviewSignature() {
         guard var c = confirm, c.full, let drafts = mail.drafts, let store = signatureStore else { return }
         let sigs = store.loadSignatures()
-        guard !sigs.signatures.isEmpty else { mail.notice = "no signatures yet · Settings → Signatures"; return }
+        guard !sigs.signatures.isEmpty else { mail.notice = "no signatures yet · Settings → Accounts → Signatures"; return }
         let next = sigs.following(sigs.current(in: c.body))
         let body = sigs.swap(in: c.body, to: next)
         guard let r = drafts.load(c.record.draftId) else { return }
@@ -1305,7 +1364,7 @@ final class AppModel: ObservableObject {
             try? drafts.settle(r.draftId, keep: AppSettings.load().keepVersions)
             c.body = body
             confirm = c
-            mail.notice = next.map { "signature · \($0.name)" } ?? "no signature"
+            hub.current.mail.notice = next.map { "signature · \($0.name)" } ?? "no signature"
         } catch {
             mail.failed("drafts", "signature: \(error)")
         }
@@ -1596,6 +1655,7 @@ final class AppModel: ObservableObject {
         }
         if let c = confirm {
             if c.full {
+                if sendAccountKey(chars, keyCode: event.keyCode, isEscape: isEscape, isReturn: isReturn) { return true }
                 // The agent's request: read it (⌃D ⌃U, j k, g G; h text / as sent; s swap signature), then ↩ sends, e edits,
                 // esc declines.
                 if flags == [.control], chars.lowercased() == "d" || chars.lowercased() == "u" {
@@ -1610,6 +1670,7 @@ final class AppModel: ObservableObject {
                 case "y": openVersions(draftId: c.record.draftId, readOnly: true)
                 case "h": reviewAsSent.toggle()
                 case "s": swapReviewSignature()
+                case "a": pickSendAccount()
                 case "L": toggleSendTracking()
                 default:
                     if isEscape { declineSendRequest(edit: false) }
@@ -1642,6 +1703,15 @@ final class AppModel: ObservableObject {
         // The `8:search` query field.
         if case .tab(8) = screen, inText {
             let s = mail.gmailSearch
+            if hub.globalOpen {
+                let g = hub.global
+                if isEscape { g.draft = g.current?.query ?? g.draft }
+                if isReturn { g.run(g.draft, in: flags == .shift ? .gmail : .mac) }
+                guard isEscape || isReturn else { return false }
+                g.blurTick += 1
+                NSApp.keyWindow?.makeFirstResponder(nil)
+                return true
+            }
             if isEscape { s.draft = s.current?.query ?? s.draft; s.blurTick += 1; NSApp.keyWindow?.makeFirstResponder(nil); return true }
             if isReturn && flags == .shift {
                 s.run(s.draft)
@@ -1659,12 +1729,18 @@ final class AppModel: ObservableObject {
             if isReturn, signatureEditing == .name { saveSignatures(); signatureEditing = .text; return true }
             return false
         }
+        if case .settings = screen, let edit = accountEdit, inText {
+            if isReturn { saveIdentity(name: edit.field == .name ? edit.text : nil, about: edit.field == .about ? edit.text : nil) }
+            if isReturn || isEscape { accountEdit = nil; NSApp.keyWindow?.makeFirstResponder(nil); return true }
+            return false
+        }
         // A tracking label name in Settings → Account.
         if case .settings = screen, labelEditing, inText {
             if isEscape { endLabelEdit(keep: false); return true }
             if isReturn { endLabelEdit(keep: true); return true }
             return false
         }
+        if nameStep, !isSettingsScreen, let r = handleNameStep(chars: chars, flags: flags, isEscape: isEscape, isReturn: isReturn, inText: inText) { return r }
         if inText {
             // `esc` leaves a field first (§7); a second `esc` closes.
             if isEscape, case .draft = screen { NSApp.keyWindow?.makeFirstResponder(nil); compose?.field = nil; return true }
@@ -1676,6 +1752,7 @@ final class AppModel: ObservableObject {
         // Screens without mail.
         if case .settings = screen { return handleSettings(chars: chars, isEscape: isEscape, isReturn: isReturn) }
         if isPaused { return false }
+        if nameStep { return false }
         if agentStep, mail.accountState == .ready || mail.accountState == .filtersStep {
             return handleAgentStep(chars: chars, isEscape: isEscape, isReturn: isReturn)
         }
@@ -1683,6 +1760,9 @@ final class AppModel: ObservableObject {
         case .signedOut, .failed:
             let setup = mail.clientSetup
             if chars == "h" { GuideWindow.open(self, "google-client"); return true }
+            if isEscape, isAdding { finishLater(); return true }
+            if chars == "x", isAdding { hub.dropSetup(self); return true }
+            if chars == "n", setup.canStartOver { setup.startOver(); return true }
             if chars == "w" { setup.kind = .workspace; return true }
             if chars == "p" { setup.kind = .personal; return true }
             if chars == "X", let agent = mail.sessions.session(kind: .googleSetup) {
@@ -1727,7 +1807,8 @@ final class AppModel: ObservableObject {
         case .filtersStep:
             if isReturn { mail.finishFiltersStep(); return true }
             if chars == "h" { GuideWindow.open(self, "mail-filters"); return true }
-            if chars == "l", !look.isMail { LoginItem.shared.toggle(); return true }
+            if isEscape, isAdding { finishLater(); return true }
+            if chars == "l", !look.isMail, !isAdding { LoginItem.shared.toggle(); return true }
             return ["j", "k", " ", "a", "o", "r"].contains(chars) && mail.filters.handleKey(chars)
         case .unknown:
             return false
@@ -1738,7 +1819,8 @@ final class AppModel: ObservableObject {
         // The Session Center (7) and the grouped search results (8) (MailSessions.swift, MailSearch.swift).
         if flags.subtracting(.shift).isEmpty, !isEscape {
             if case .tab(7) = screen, let r = handleMailSessionsTab(chars: chars, keyCode: event.keyCode, isReturn: isReturn) { return r }
-            if case .tab(8) = screen, let r = handleMailSearchTab(chars: chars, keyCode: event.keyCode) { return r }
+            if case .tab(8) = screen, hub.globalOpen, let r = hub.global.handle(chars: chars, keyCode: event.keyCode, isReturn: isReturn, pending: goPending || zPending) { return r }
+            if case .tab(8) = screen, !hub.globalOpen, let r = handleMailSearchTab(chars: chars, keyCode: event.keyCode) { return r }
         }
 
         if goPending {
@@ -1915,6 +1997,7 @@ final class AppModel: ObservableObject {
         if link != nil { let items = linkItems(); mail.selectedId = last ? items.last?.id : items.first?.id; return }
         switch n {
         case 4: draftsRow = last ? max(0, draftList.count - 1) : 0
+        case 8 where hub.globalOpen: hub.global.select(last ? hub.global.keys.last : hub.global.keys.first)
         case 8: mail.gmailSearch.selectEdge(last: last)
         default: if Self.mailbox(forTab: n) != nil { mail.selectEdge(last: last) }
         }
@@ -1938,7 +2021,7 @@ final class AppModel: ObservableObject {
 
     /// `esc`: the innermost thing closes.
     private func closeAnything() -> Bool {
-        if mail.isStalled && !mail.bannerHidden { mail.bannerHidden = true; return true }
+        if mail.showsBanner { mail.bannerHidden = true; return true }
         if !mail.marked.isEmpty, case .tab = screen, link == nil, groupView == nil {
             mail.marked = []
             mail.notice = "selection cleared"
@@ -1968,7 +2051,7 @@ final class AppModel: ObservableObject {
     func runGmailSearch() {
         let q = mail.localQuery
         guard !q.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        mail.gmailSearch.run(q)
+        if hub.globalOpen { hub.global.run(q, in: .gmail) } else { mail.gmailSearch.run(q) }
         mail.endLocalSearch()
         goTab(8)
     }
@@ -2330,6 +2413,11 @@ final class AppModel: ObservableObject {
     private func handleSearchTab(chars: String, isReturn: Bool) -> Bool {
         let s = mail.gmailSearch
         if let n = Int(chars), (1...9).contains(n) { goTab(n); return true }
+        if hub.globalOpen {
+            guard chars == "g" else { return false }
+            goPending = true
+            return true
+        }
         switch chars {
         case "j": s.move(1)
         case "k": s.move(-1)
@@ -2398,6 +2486,13 @@ final class AppModel: ObservableObject {
                 }
             }
         case .mailFilters: _ = mail.filters.handleKey(chars, isReturn: isReturn)
+        case .accounts:
+            if chars == "L" { toggleTrackSent() }
+            else if isReturn { if hub.models.indices.contains(accountsRow) { hub.show(hub.models[accountsRow]) } }
+            else { _ = accountsKey(chars, row: accountsRow) { accountsRow = $0 } }
+        case .agentAccess:
+            if chars == "g", mail.account != nil { closeSettings(); agentAccess.reload(); agentStep = true }
+            if chars == "t", agentAccess.signedIn { agentAccess.test() }
         case .diagnostics: _ = diagnosticsKey(chars)
         case .sessions:
             switch chars {
@@ -2484,15 +2579,19 @@ final class AppModel: ObservableObject {
             case "k": labelRow = max(0, labelRow - 1)
             case "a": applyLabels(migrate: false)
             case "m": applyLabels(migrate: true)
-            case "L": if mail.account != nil, !labelEditing { toggleTrackSent() }
+            case "n": accountEdit = AccountEdit(field: .name, text: mail.account?.name ?? "")
+            case "d": accountEdit = AccountEdit(field: .about, text: mail.account?.description ?? "")
+            case "c":
+                let all = AccountColor.allCases, i = mail.account?.color.flatMap(all.firstIndex) ?? -1
+                saveIdentity(color: all[(i + 1) % all.count])
+            case "i": mail.signInAgain()
             default: if isReturn, mail.account != nil { beginLabelEdit() }
             }
             if chars == "x" { askSignOut() }
-            if chars == "g", mail.account != nil { closeSettings(); agentAccess.reload(); agentStep = true }
-            if chars == "t", agentAccess.signedIn { agentAccess.test() }
             // Only the person's own client file; the one built into the app is nothing to look at.
-            if chars == "f", let kind = mail.account?.googleClient, kind.resolvedPath == kind.path {
-                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: kind.path)])
+            if chars == "f", let a = mail.account,
+               let path = AccountClient(folder: mail.dataFolder, accountId: a.id).resolved(a.googleClient), path != a.googleClient.bundledPath {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
             }
             if isReturn, mail.account == nil { closeSettings(); mail.beginSignIn() }
         default: break
@@ -2544,16 +2643,17 @@ final class AppModel: ObservableObject {
     }
 
     func toggleNotificationsRow() {
-        var s = AppSettings.load()
+        guard var a = mail.account else { return }
+        var n = a.notify
         switch notificationsRow {
-        case 0: s.notifyTrackedReplies.toggle()
-        case 1: s.notifyTrackedAfterSummary.toggle()
-        case 2: s.notifyThreadReplies.toggle()
-        case 3: s.notifyAllMail.toggle()
+        case 0: n.trackedReplies.toggle()
+        case 1: n.afterSummary.toggle()
+        case 2: n.threadReplies.toggle()
+        case 3: n.allMail.toggle()
         default: return
         }
-        s.save()
-        objectWillChange.send()
+        a.notifications = n
+        do { try mail.saveAccount(a) } catch { mail.failed("settings", "not saved: \(error)") }
     }
 
     func toggleSessionsRow() {
@@ -2569,6 +2669,7 @@ final class AppModel: ObservableObject {
 
     private func stepSettingsTab(_ delta: Int) {
         let all = SettingsTab.allCases
+        accountEdit = nil
         settingsTab = all[(settingsTab.rawValue + delta + all.count) % all.count]
         if settingsTab == .mailFilters { mail.filters.refresh() }
         if settingsTab == .signatures { loadSignatures() }

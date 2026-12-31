@@ -94,6 +94,10 @@ final class MailController: ObservableObject {
     private(set) var engine: SyncEngine?
     private(set) var index: MailIndex?
     private var api: LiveGmailClient?
+    /// The account this controller works for; nil while it is being added (DESIGN.md §46).
+    private(set) var accountId: String?
+    /// An added account signed in: false when it is here already (its own model takes the sign-in).
+    var onAccount: ((String) -> Bool)?
     private var signIn: GoogleSignIn?
     let folder: DataFolderMonitor
     private let settings: () -> AppSettings
@@ -108,6 +112,9 @@ final class MailController: ObservableObject {
     private var online = true
     private var stallNotified = false
     var windowInFront: () -> Bool = { false }
+
+    /// Whose line it is in the log, once there are several.
+    private var tag: String { AccountHub.shared?.several == true ? "\(accountId ?? "a new account") · " : "" }
 
     /// Something the person asked for failed: they see why, and the log keeps it.
     func failed(_ area: String, _ text: String) {
@@ -149,35 +156,27 @@ final class MailController: ObservableObject {
 
     static let stallAfter: TimeInterval = 180
 
-    init(folder: DataFolderMonitor, settings: @escaping () -> AppSettings) {
+    init(folder: DataFolderMonitor, accountId: String?, settings: @escaping () -> AppSettings) {
         self.folder = folder
+        self.accountId = accountId
         self.settings = settings
-        // Only a real change matters: the folder becoming usable or not, or another folder. The monitor's 30 s
-        // check republishes the state with new free space each time; reacting to that restarted fetching every
-        // 30 s and cancelled the fetch in flight (2026-12-10: "not fetching · no network" while mail arrived).
-        folder.$state.removeDuplicates { a, b in a.isReady == b.isReady && a.folderPath == b.folderPath }.sink { [weak self] state in
-            Task { @MainActor in self?.dataFolderChanged(state) }
-        }.store(in: &cancellables)
         let ws = NSWorkspace.shared.notificationCenter
         ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
-            AppLog.info("mac", "goes to sleep")
             MainActor.assumeIsolated { self?.asleep = true }
         }
         ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            AppLog.info("mac", "awake")
             MainActor.assumeIsolated {
                 self?.asleep = false
                 self?.fetchSoon()
             }
         }
         let monitor = NWPathMonitor()
-        // macOS reports a path again and again without a change that matters here. (The handler runs on one queue.)
-        nonisolated(unsafe) var known = ""
         monitor.pathUpdateHandler = { [weak self] path in
             let up = path.status == .satisfied
             let how = path.usesInterfaceType(.wifi) ? "Wi-Fi" : path.usesInterfaceType(.wiredEthernet) ? "cable" : path.usesInterfaceType(.cellular) ? "phone" : "other"
             let now = up ? "network: \(how)\(path.isConstrained ? ", low data mode" : "")" : "no network"
-            if now != known { known = now; AppLog.info("mac", now) }
+            // macOS reports a path again and again without a change that matters here, and to every account's monitor.
+            if now != Self.knownPath { Self.knownPath = now; AppLog.info("mac", now) }
             Task { @MainActor in
                 guard let self else { return }
                 let wasDown = !self.online
@@ -185,9 +184,15 @@ final class MailController: ObservableObject {
                 if up && wasDown { self.fetchSoon() }
             }
         }
-        monitor.start(queue: DispatchQueue(label: "com.bite.moss.email.path"))
+        monitor.start(queue: Self.pathQueue)
         pathMonitor = monitor
     }
+
+    deinit { pathMonitor?.cancel() }
+
+    nonisolated private static let pathQueue = DispatchQueue(label: "com.bite.moss.email.path")
+    /// Only on `pathQueue`.
+    nonisolated(unsafe) private static var knownPath = ""
 
     // MARK: data folder and account
 
@@ -202,28 +207,23 @@ final class MailController: ObservableObject {
     }
     private var dataFolderMemo: (raw: String, folder: DataFolder)?
 
-    private func dataFolderChanged(_ state: DataFolderState) {
-        if state.isReady {
-            // Another folder is loaded from the start: the engine and the index belong to the one they were opened in.
-            if engine == nil || loadedPath != state.folderPath { loadAccount() } else { fetchSoon() }
-        } else {
-            // Fail closed: stop everything that touches the folder and close the index file on it.
-            stopSync()
-            engine = nil
-            closeIndex()
-            api = nil
-            filters.detach()
-            filtered.detach()
-            rows = []
-            if accountState != .unknown { accountState = .unknown }
-        }
+    /// The folder went away, or the account leaves the app: everything that touches the folder stops, and the index file
+    /// on it is closed.
+    func close() {
+        stopSync()
+        engine = nil
+        closeIndex()
+        api = nil
+        filters.detach()
+        filtered.detach()
+        rows = []
+        if accountState != .unknown { accountState = .unknown }
     }
 
-    /// Reads `accounts/*/account.json` and `accounts/<id>/auth/sync.json`; starts sync when signed in.
+    /// Reads its `account.json` and `auth/sync.json`; starts sync when signed in.
     func loadAccount() {
         guard folder.state.isReady else { accountState = .unknown; return }
         let df = dataFolder
-        loadedPath = df.path
         if engine != nil { stopSync(); engine = nil }
         closeIndex()
         do {
@@ -246,19 +246,17 @@ final class MailController: ObservableObject {
         }
         sessions.attach(folder: df)
         Task.detached(priority: .utility) { df.removeLeftovers() }
-        let ids = ((try? FileManager.default.contentsOfDirectory(atPath: df.path + "/accounts")) ?? []).filter { $0.hasPrefix("a-") }
-        let records = ids.compactMap { MailStore(folder: df, accountId: $0).loadAccount() }
+        let known = accountId.flatMap { MailStore(folder: df, accountId: $0).loadAccount() }
         if previewOnly {
-            if let record = records.first { start(record: record, tokens: PreviewTokens(), readOnly: true) } else { accountState = .signedOut }
+            if let known { start(record: known, tokens: PreviewTokens(), readOnly: true) } else { accountState = .signedOut }
             return
         }
         if devGmailMCP {
-            Task { await startDev(existing: records.first) }
+            Task { await startDev(existing: known) }
             return
         }
-        // The one that is signed in: mail kept from an account signed out earlier can be here too.
-        guard let (record, refresh) = records.lazy.compactMap({ r in TokenFile.loadSync(folder: df, record: r).map { (r, $0) } }).first,
-              let config = try? OAuthClientConfig.load(kind: record.googleClient) else {
+        guard let record = known, let refresh = TokenFile.loadSync(folder: df, record: record),
+              let config = try? AccountClient(folder: df, accountId: record.id).load(record.googleClient) else {
             accountState = .signedOut
             return
         }
@@ -266,7 +264,13 @@ final class MailController: ObservableObject {
     }
 
     private var indexRetries = 0
-    private var loadedPath: String?
+
+    /// Its name, description, colour or notifications were changed outside this controller (an update's page).
+    func readAccountAgain() {
+        guard let id = accountId, account != nil, let r = MailStore(folder: dataFolder, accountId: id).loadAccount() else { return }
+        account = r
+        Task { await engine?.setAccount(r) }
+    }
 
     /// `-startStorageFailed`: screenshots of the storage screen without unplugging a disk.
     func showStorageFailedForTest(inaccessible: Bool) {
@@ -280,13 +284,24 @@ final class MailController: ObservableObject {
         let log = AppLog.shared
         switch accountState {
         case .unknown: break
-        case .signedOut: log.write(.info, "account", "signed out")
-        case .signingIn(let step, _): log.write(.info, "account", "signing in, step \(step)")
-        case .filtersStep: log.write(.info, "account", "signed in, setting up")
-        case .ready: log.write(.info, "account", "ready")
-        case .failed(let why): log.write(.error, "account", "sign-in failed: \(why)")
+        case .signedOut: log.write(.info, "account", "\(tag)signed out")
+        case .signingIn(let step, _): log.write(.info, "account", "\(tag)signing in, step \(step)")
+        case .filtersStep: log.write(.info, "account", "\(tag)signed in, setting up")
+        case .ready: log.write(.info, "account", "\(tag)ready")
+        case .failed(let why): log.write(.error, "account", "\(tag)sign-in failed: \(why)")
         case .storageFailed(let why, _): log.write(.error, "folder", "the mail files can't be used: \(why)")
         }
+    }
+
+    /// The first download's card over the inbox, from the moment the filters step ends until the person closes it.
+    @Published var firstDownload = false
+    /// Whether sent emails start tracked, one switch for all accounts.
+    var trackSent: () -> Bool? = { nil }
+
+    func forgetNameForPreview() {
+        guard previewOnly else { return }
+        account?.name = nil
+        account?.description = nil
     }
 
     func showStateForPreview(_ state: AccountState) {
@@ -345,6 +360,7 @@ final class MailController: ObservableObject {
         if previewOnly, let demo = DemoGmail(folder: dataFolder, account: record, index: index) { api = demo }
         #endif
         account = record
+        accountId = record.id
         engine = SyncEngine(api: api, folder: dataFolder, account: record, index: index, readOnly: readOnly) { [weak self] p in
             Task { @MainActor in self?.progressChanged(p) }
         }
@@ -391,6 +407,7 @@ final class MailController: ObservableObject {
     /// Signs in with the client of the account kind the Login screen shows (`w` / `p`).
     func beginSignIn() {
         guard folder.state.isReady else { return }
+        if account != nil { signInAgain(); return }
         let kind = clientSetup.kind
         let config: OAuthClientConfig
         do { config = try OAuthClientConfig.load(kind: kind) } catch {
@@ -411,14 +428,21 @@ final class MailController: ObservableObject {
                 let provider = RefreshingTokenProvider(config: config, refreshToken: refresh)
                 let client = LiveGmailClient(tokens: provider, budget: RateBudget())
                 let profile = try await client.profile()
-                try TokenFile.save(refresh, email: profile.emailAddress, scope: tokens.scope, folder: dataFolder,
-                                   accountId: AccountRecord.id(for: profile.emailAddress), kind: .sync)
-                let known = MailStore(folder: dataFolder, accountId: AccountRecord.id(for: profile.emailAddress)).loadAccount()
+                let id = AccountRecord.id(for: profile.emailAddress)
+                try TokenFile.save(refresh, email: profile.emailAddress, scope: tokens.scope, folder: dataFolder, accountId: id, kind: .sync)
+                try AccountClient(folder: dataFolder, accountId: id).keep(kind)
+                clientSetup.check()
+                // Its mail may be here from before it was removed: then it goes on from there.
+                let known = MailStore(folder: dataFolder, accountId: id).loadAccount()
                 var record = known ?? AccountRecord(email: profile.emailAddress)
                 record.clientKind = kind
+                record.removedAt = nil
+                if known == nil { record.trackSent = trackSent() }
                 try await SyncEngine.ensureTrackingLabel(api: client, for: &record, isNew: known == nil, readOnly: false)
                 try MailStore(folder: dataFolder, accountId: record.id).saveAccount(record)
                 accountState = .signingIn(step: 3, url: url)
+                accountId = id
+                if onAccount?(id) == false { return }
                 if index == nil { index = try MailIndex(path: dataFolder.path + "/" + MailIndex.fileName) }
                 start(record: record, tokens: provider, readOnly: false, client: client)
                 onSignedIn?()
@@ -432,6 +456,48 @@ final class MailController: ObservableObject {
                 accountState = .failed("\(error)")
             }
             signIn = nil
+        }
+    }
+
+    /// Google doesn't take the stored sign-in any more: it was withdrawn there, or ran out. The stored mail stays readable.
+    #if DEBUG
+    /// `-testSignInEnded YES`: as if Google had ended the sign-in.
+    @Published private(set) var signInEnded = UserDefaults.standard.bool(forKey: "testSignInEnded")
+    #else
+    @Published private(set) var signInEnded = false
+    #endif
+    @Published private(set) var signingInAgain = false
+
+    /// A fresh sign-in for the account that is here, with its own client file. The window stays as it is.
+    func signInAgain() {
+        guard let record = account, !signingInAgain, !previewOnly else { return }
+        let config: OAuthClientConfig
+        do { config = try AccountClient(folder: dataFolder, accountId: record.id).load(record.googleClient) } catch {
+            failed("account", "\(error)")
+            return
+        }
+        let s = GoogleSignIn(config: config, loginHint: record.email)
+        signIn = s
+        signingInAgain = true
+        notice = "sign in to \(record.email) in your browser"
+        Task {
+            do {
+                NSWorkspace.shared.open(try await s.prepare())
+                let tokens = try await s.waitForTokens()
+                guard let refresh = tokens.refresh_token else { throw AuthError.token("no refresh token") }
+                let client = LiveGmailClient(tokens: RefreshingTokenProvider(config: config, refreshToken: refresh), budget: RateBudget())
+                let email = try await client.profile().emailAddress
+                guard AccountRecord.id(for: email) == record.id else {
+                    throw AgentOpError("you signed in as \(email), and this account is \(record.email)")
+                }
+                try TokenFile.save(refresh, email: email, scope: tokens.scope, folder: dataFolder, accountId: record.id, kind: .sync)
+                signInEnded = false
+                loadAccount()
+                notice = "signed in again"
+            } catch AuthError.cancelled {
+            } catch { failed("account", "not signed in: \(error)") }
+            signIn = nil
+            signingInAgain = false
         }
     }
 
@@ -453,14 +519,18 @@ final class MailController: ObservableObject {
     func cancelSignIn() {
         signIn?.cancel()
         signIn = nil
-        accountState = .signedOut
+        if account == nil { accountState = .signedOut }
     }
 
-    /// Removes the sign-in. `deleteMail`: also everything the account has on this Mac (§43.9); Gmail isn't touched.
-    func signOut(deleteMail: Bool = false) async throws {
-        guard let account else { return }
+    /// Takes the account out of the app (§46). `deleteMail`: also everything it has on this Mac (§43.9); Gmail isn't touched.
+    func remove(deleteMail: Bool = false) async throws {
+        guard var account else { return }
         let loop = fetchLoop, older = backfillTask
         stopSync()
+        if !deleteMail {
+            account.removedAt = Date()
+            try MailStore(folder: dataFolder, accountId: account.id).saveAccount(account)
+        }
         TokenFile.delete(folder: dataFolder, accountId: account.id, kind: .sync)
         TokenKeychain.delete(for: account.email)
         engine = nil
@@ -555,7 +625,9 @@ final class MailController: ObservableObject {
         startSync()
     }
 
+    /// `⌘R`. Without a sign-in there is nothing to fetch with: Google's page opens.
     func retryNow() {
+        if signInEnded { signInAgain(); return }
         filtered.refresh()
         Task {
             await api?.budget.retryNow()
@@ -574,6 +646,7 @@ final class MailController: ObservableObject {
             let arrived = await engine.takeArrivals()
             if !arrived.isEmpty { onArrivals?(arrived) }
             lastFetchAt = Date()
+            if signInEnded { signInEnded = false }
             // Each publish redraws the window: assigned only when the value changes.
             if stalledSince != nil {
                 AppLog.shared.write(.info, "fetch", "works again")
@@ -587,8 +660,9 @@ final class MailController: ObservableObject {
         } catch is CancellationError {
             // Stopped by the app (sign-out, folder gone); not a failure.
         } catch {
-            AppLog.shared.write(.error, "fetch", "failed: \(error)")
+            AppLog.shared.write(.error, "fetch", "\(tag)failed: \(error)")
             await engine.noteFailure(error)
+            if case GmailError.unauthorized = error, !signInEnded { signInEnded = true; bannerHidden = false }
         }
         let pending = await engine.pendingThreadIds
         if pending != pendingIds { pendingIds = pending }
@@ -655,14 +729,14 @@ final class MailController: ObservableObject {
             if stalledSince == nil { stalledSince = last; AppLog.shared.write(.warn, "fetch", "nothing fetched for 3 minutes: \(stallCause)") }
             if !stallNotified {
                 stallNotified = true
-                Notifier.post(title: "Not fetching mail for 3 minutes", body: stallCause)
+                Notifier.post(from: accountId, title: "Not fetching mail for 3 minutes", body: stallCause)
             }
         }
     }
 
     private func recovered(newMessages: Int) {
         if stallNotified {
-            Notifier.post(title: "Fetching again", body: newMessages == 1 ? "1 new message" : "\(newMessages) new messages")
+            Notifier.post(from: accountId, title: "Fetching again", body: newMessages == 1 ? "1 new message" : "\(newMessages) new messages")
         }
         stallNotified = false
     }
@@ -672,14 +746,16 @@ final class MailController: ObservableObject {
             return "Gmail rate limited · retrying in \(Format.countdown(until.timeIntervalSinceNow))"
         }
         if !online { return "no network" }
+        if signInEnded { return "Google ended the sign-in" }
         if let e = progress.lastError {
-            if e.contains("sign-in expired") || e.contains("revoked") { return "Google sign-in expired" }
             return e
         }
         return "Gmail did not answer"
     }
 
     var isStalled: Bool { stalledSince != nil && shouldFetch }
+    /// The banner under the title bar: nothing arrives, or Google ended the sign-in.
+    var showsBanner: Bool { (isStalled || signInEnded) && !bannerHidden }
 
     // MARK: rows
 
@@ -778,6 +854,13 @@ final class MailController: ObservableObject {
                 self.showLocalResults(found)
             }
         }
+    }
+
+    /// The global search: the mail on this Mac, without touching the list on screen.
+    func find(_ q: String) async -> [ThreadRow] {
+        guard let index, let account else { return [] }
+        let names = searchLabelNames(account), id = account.id
+        return await Task.detached(priority: .userInitiated) { (try? index.search(account: id, query: q, labelIds: names)) ?? [] }.value
     }
 
     /// How many words, never which.
@@ -1196,9 +1279,17 @@ final class MailController: ObservableObject {
 
 /// macOS notifications (DESIGN.md §18). Asks once, on first use. Shown while the app is in front too, and a
 /// click on one about a thread opens it.
+///
+/// `from`: the account it is about. With several accounts the title starts with its name.
+@MainActor
 enum Notifier {
-    static func post(id: String = UUID().uuidString, title: String, subtitle: String = "", body: String,
+    static func post(from account: String?, id: String = UUID().uuidString, title: String, subtitle: String = "", body: String,
                      threadId: String? = nil, sound: Bool = false) {
+        var title = title
+        if let hub = AccountHub.shared, hub.several, let name = hub.model(account)?.mail.account?.title { title = "\(name): \(title)" }
+        #if DEBUG
+        if let file = UserDefaults.standard.string(forKey: "testNotifications") { note(title, subtitle, body, file) }
+        #endif
         guard !UserDefaults.standard.bool(forKey: "previewOnly") else { return }
         // Its id says what kind it is and which message it is about, never the text.
         let kind = UUID(uuidString: id) == nil ? id : "general"
@@ -1211,17 +1302,26 @@ enum Notifier {
             content.subtitle = subtitle
             content.body = body
             if sound { content.sound = .default }
-            if let threadId { content.userInfo = ["threadId": threadId] }
+            content.userInfo = ["threadId": threadId, "account": account].compactMapValues { $0 }
             center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
         }
     }
+
+    #if DEBUG
+    /// `-testNotifications <file>`: what would be shown, one line each.
+    private static func note(_ title: String, _ subtitle: String, _ body: String, _ file: String) {
+        let old = (try? String(contentsOfFile: file, encoding: .utf8)) ?? ""
+        try? (old + "\(title) | \(subtitle) | \(body)\n").write(toFile: file, atomically: true, encoding: .utf8)
+    }
+    #endif
 }
 
 /// The notification center's delegate: shows banners while MOSS Mail is the app in front (macOS hides them by
 /// default then), and opens the thread a clicked notification is about.
 final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationRouter()
-    var openThread: (@MainActor (String) -> Void)?
+    /// The account, and the thread when it is about one.
+    var open: (@MainActor (_ account: String?, _ thread: String?) -> Void)?
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
@@ -1230,9 +1330,10 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        let id = response.notification.request.content.userInfo["threadId"] as? String
+        let info = response.notification.request.content.userInfo
+        let account = info["account"] as? String, thread = info["threadId"] as? String
         DispatchQueue.main.async {
-            if let id { MainActor.assumeIsolated { self.openThread?(id) } }
+            MainActor.assumeIsolated { self.open?(account, thread) }
             completionHandler()
         }
     }

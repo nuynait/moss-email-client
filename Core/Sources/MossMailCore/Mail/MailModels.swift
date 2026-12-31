@@ -149,6 +149,38 @@ public struct StoredThread: Codable, Sendable, Identifiable, Equatable {
     public func has(label id: String?) -> Bool { id.map(labelIds.contains) ?? false }
 }
 
+/// The account's colour, beside its name in the switcher, the send window and the results of a global search.
+public enum AccountColor: String, Codable, CaseIterable, Sendable {
+    case teal, purple, bronze, sky, olive, slate
+
+    /// The first one that none of `used` has; all taken: the one used least.
+    public static func free(_ used: [AccountColor]) -> AccountColor {
+        allCases.first { !used.contains($0) } ?? allCases.min { a, b in used.filter { $0 == a }.count < used.filter { $0 == b }.count }!
+    }
+}
+
+/// Mac notifications for an account's arriving mail (DESIGN.md §18). Each message notifies once, under the narrowest
+/// option that is on: a reply in a tracked thread, a reply in any thread, any new email.
+public struct AccountNotifications: Codable, Sendable, Equatable {
+    public var trackedReplies = true
+    /// A tracked reply's notification waits for its message summary (shown in it) or for the summary to fail; at most
+    /// 20 minutes. Only while automatic message summaries are on.
+    public var afterSummary = true
+    public var threadReplies = false
+    public var allMail = false
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        trackedReplies = try c.decodeIfPresent(Bool.self, forKey: .trackedReplies) ?? true
+        afterSummary = try c.decodeIfPresent(Bool.self, forKey: .afterSummary) ?? true
+        threadReplies = try c.decodeIfPresent(Bool.self, forKey: .threadReplies) ?? false
+        allMail = try c.decodeIfPresent(Bool.self, forKey: .allMail) ?? false
+    }
+}
+
+
 /// `account.json`.
 public struct AccountRecord: Codable, Sendable, Equatable {
     public var version = 1
@@ -174,6 +206,23 @@ public struct AccountRecord: Codable, Sendable, Equatable {
     /// The Google client this account signed in with; missing in older files, which were all workspace.
     public var clientKind: GoogleClientKind?
     public var createdAt: Date
+    /// What the person calls it ("Work") and what it is for, so they and their agents tell accounts apart (DESIGN.md §5).
+    /// Both are required; missing only until the setup, or the page after an update, has asked.
+    public var name: String?
+    public var description: String?
+    public var color: AccountColor?
+    public var notifications: AccountNotifications?
+    /// Taken out of the app while its mail stayed on this Mac: not in the switcher, not for agents, not fetched.
+    public var removedAt: Date?
+
+    public var isRemoved: Bool { removedAt != nil }
+    /// It has both the name and the description.
+    public var isNamed: Bool {
+        ![name, description].contains { ($0 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+    /// For the window and for agents: the name, or the address while there is none.
+    public var title: String { (name ?? "").isEmpty ? email : name! }
+    public var notify: AccountNotifications { notifications ?? AccountNotifications() }
 
     public var googleClient: GoogleClientKind { clientKind ?? .workspace }
 

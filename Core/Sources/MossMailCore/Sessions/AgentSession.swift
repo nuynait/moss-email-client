@@ -10,6 +10,8 @@ public struct AgentSessionRecord: Codable, Equatable, Sendable, Identifiable {
         case thread
         /// The app agent: search by description, help writing a new email (§23.1).
         case app
+        /// Repairs the library after a step of its update failed (§45).
+        case repair
 
         /// Kinds whose work drives a browser (agent-browser): they need a local socket and Chrome, which Codex's
         /// sandbox blocks.

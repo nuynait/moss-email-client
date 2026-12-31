@@ -3,22 +3,34 @@ import MossMailCore
 
 // Makes a data folder with a made-up mailbox, for screenshots (README, the guide) and hands-on tests: no real person,
 // company or email is in it. Never part of the app.
-//   swift run demo-mailbox <empty folder>
+//   swift run demo-mailbox <empty folder> [--two] [--asks]
+//     --two: a second, personal account    --asks: with it, agents that ask to send an email from both
 // Everything is dated relative to now, so the lists always look like today.
 
 let args = CommandLine.arguments
-guard args.count == 2 else { print("usage: demo-mailbox <empty folder>"); exit(64) }
+guard args.count >= 2, args.dropFirst(2).allSatisfy({ ["--two", "--asks"].contains($0) }) else { print("usage: demo-mailbox <empty folder> [--two] [--asks]"); exit(64) }
 let folder = DataFolder(path: args[1])
 try FileManager.default.createDirectory(atPath: folder.path, withIntermediateDirectories: true)
 _ = try folder.initialize(by: "demo-mailbox")
 
-let me = "Robin Hale <robin@juniper.example>"
+var me = "Robin Hale <robin@juniper.example>"
 let tracked = "Label_1", doneLabel = "Label_2", cancelledLabel = "Label_3"
 var account = AccountRecord(email: "robin@juniper.example", displayName: "Robin Hale", mossLabelId: tracked, mossLabelName: "tracked")
 account.doneLabelId = doneLabel
 account.cancelledLabelId = cancelledLabel
-let store = MailStore(folder: folder, accountId: account.id)
+account.name = "Work"
+account.description = "Juniper Coffee: customers, suppliers and the team"
+account.color = .teal
+var store = MailStore(folder: folder, accountId: account.id)
 try store.saveAccount(account)
+try signIn(account.id)
+
+/// Nobody is signed in: the file only says that the account is in the app.
+func signIn(_ id: String) throws {
+    let dir = TokenFile.dir(folder: folder, accountId: id)
+    try DataPaths.makePrivate(dir)
+    try folder.write(Data(#"{"madeUp":true}"#.utf8), to: dir + "/sync.json")
+}
 var sync = SyncRecord()
 sync.historyId = "1"; sync.priorityDone = true; sync.backfillDone = true
 sync.lastSuccessAt = Date(); sync.lastFullListAt = Date()
@@ -332,3 +344,77 @@ let new = DraftRecord(kind: .new, from: account.email, to: ["Grace Whitfield <gr
 try drafts.create(new, body: "Dear Grace,\n\nWe bring 50 cups, so there is no need to rent any. 17:00 is early enough.\n\nKind regards,\nRobin")
 
 print("made \(made) threads for \(account.email) in \(folder.path)")
+
+// MARK: a second account
+
+if args.contains("--two") {
+    let before = made
+    me = "Robin Hale <robin.hale@gmail.example>"
+    account = AccountRecord(email: "robin.hale@gmail.example", displayName: "Robin Hale", mossLabelId: tracked, mossLabelName: "tracked",
+                            createdAt: Date().addingTimeInterval(60))
+    account.doneLabelId = doneLabel
+    account.cancelledLabelId = cancelledLabel
+    account.clientKind = .personal
+    account.name = "Personal"
+    account.description = "Doctor, bank and family. No shopping and no newsletters."
+    account.color = .purple
+    store = MailStore(folder: folder, accountId: account.id)
+    try store.saveAccount(account)
+    try store.saveSync(sync)
+    try signIn(account.id)
+    let nadia = "Nadia Hale <nadia@hale.example>", clinic = "Elm Street Clinic <hello@elmstreetclinic.example>"
+    let bank = "Northfield Bank <service@northfieldbank.example>", grace2 = "Grace Whitfield <grace.whitfield@gmail.example>"
+    let checkup = try thread("Your check-up on 14 January", labels: ["INBOX", tracked], unread: true, [
+        Mail(from: clinic, to: [me], hoursAgo: 5, text: "Dear Robin Hale,\n\nYour check-up is on Thursday, 14 January, at 9:40. Please tell us by Monday if you can come, and bring your list of medicines.\n\nElm Street Clinic"),
+    ])
+    try summary(checkup, "Check-up on 14 January, 9:40", "The clinic wants an answer by Monday, and a list of your medicines.")
+    _ = try thread("Grandma's birthday", labels: ["INBOX"], unread: true, [
+        Mail(from: nadia, to: [me], hoursAgo: 9, text: "Hi Robin,\n\nShe turns 80 on the 23rd. I booked the back room at the Lantern for 14 people. Can you bring the coffee and make the photo book?\n\nNadia"),
+    ])
+    _ = try thread("Coffee on Sunday?", labels: ["INBOX", tracked], [
+        Mail(from: me, to: [grace2], hoursAgo: 40, text: "Hi Grace,\n\nAre you in town on Sunday? I have a new coffee you should try.\n\nRobin"),
+        Mail(from: grace2, to: [me], hoursAgo: 28, text: "I am! 15:00 at yours? I bring cake.\n\nGrace"),
+    ])
+    _ = try thread("Your statement for December", labels: ["INBOX"], [
+        Mail(from: bank, to: [me], hoursAgo: 60, text: "Your statement for December is ready in the app.", files: [("statement-december.pdf", "application/pdf", 88_212)]),
+    ])
+    try DraftStore(folder: folder, accountId: account.id).create(
+        DraftRecord(kind: .new, from: account.email, to: [nadia], subject: "The photo book", createdBy: "user"),
+        body: "Hi Nadia,\n\nI have 40 photos already. Can you send me the ones from the lake?\n\nRobin")
+    print("made \(made - before) threads for \(account.email)")
+
+    if args.contains("--asks") {
+        // The first belongs in the other account.
+        for (id, r, minutes, text) in [
+            (AccountRecord(email: "robin@juniper.example").id,
+             DraftRecord(kind: .new, from: "robin@juniper.example", to: [clinic], subject: "Moving my check-up on January 14", createdBy: "claude"), 2.0,
+             "Hello,\n\nI have a check-up on Thursday, January 14 at 9:30. Could I move it to the week after, any morning except Tuesday?\n\nThank you, Robin Hale"),
+            (account.id, DraftRecord(kind: .reply, threadId: checkup.id, from: account.email, to: [clinic], subject: "Re: Your check-up on 14 January", createdBy: "codex"), 1.0,
+             "Hello,\n\nYes, I will be there. My medicines are on the list below.\n\nRobin Hale"),
+        ] {
+            var r = r
+            r.status = .sendRequested
+            r.sendRequestedBy = r.createdBy
+            r.quotedMessageId = r.kind == .reply ? checkup.messages.last : nil
+            r.updatedAt = Date().addingTimeInterval(-minutes * 60)
+            try DraftStore(folder: folder, accountId: id).create(r, body: text)
+        }
+    }
+
+    // Removed from the app, and its mail stayed.
+    me = "Robin Hale <robin@teahouse.example>"
+    account = AccountRecord(email: "robin@teahouse.example", displayName: "Robin Hale", mossLabelId: tracked, mossLabelName: "tracked",
+                            createdAt: Date().addingTimeInterval(-86400 * 200))
+    account.name = "Tea house"
+    account.description = "The tea house on Elm Street, closed in autumn"
+    account.color = .bronze
+    account.removedAt = Date().addingTimeInterval(-86400 * 48)
+    store = MailStore(folder: folder, accountId: account.id)
+    try store.saveAccount(account)
+    _ = try thread("Thank you for six good years", labels: ["INBOX"], [
+        Mail(from: "Lena Fischer <lena@harbourmill.example>", to: [me], hoursAgo: 24 * 55, text: "Dear Robin,\n\nWe will miss the Tuesdays. Come by for a coffee.\n\nLena"),
+    ])
+    try DraftStore(folder: folder, accountId: account.id).create(
+        DraftRecord(kind: .new, from: account.email, to: ["Lena Fischer <lena@harbourmill.example>"], subject: "Thank you", createdBy: "user"),
+        body: "Dear Lena,\n\nI will!\n\nRobin")
+}

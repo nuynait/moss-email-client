@@ -9,17 +9,14 @@ import SwiftUI
 
 extension AppModel.SettingsTab {
     /// The toolbar's order in the Mail look.
-    static let mailOrder: [Self] = [.general, .account, .mailFilters, .sessions, .notifications, .integrations, .signatures, .editor, .diagnostics]
+    static let mailOrder: [Self] = [.general, .accounts, .sessions, .integrations, .editor, .diagnostics]
 
     var mailTitle: String {
         switch self {
         case .general: return "General"
-        case .account: return "Accounts"
-        case .mailFilters: return "Mail filters"
+        case .accounts, .account, .notifications, .signatures, .mailFilters, .agentAccess: return "Accounts"
         case .sessions: return "Agents"
-        case .notifications: return "Notifications"
         case .integrations: return "Integrations"
-        case .signatures: return "Signatures"
         case .editor: return "Editor"
         case .diagnostics: return "Diagnostics"
         }
@@ -28,12 +25,9 @@ extension AppModel.SettingsTab {
     var mailIcon: String {
         switch self {
         case .general: return "gearshape"
-        case .account: return "person.crop.circle"
-        case .mailFilters: return "line.3.horizontal.decrease.circle"
+        case .accounts, .account, .notifications, .signatures, .mailFilters, .agentAccess: return "person.crop.circle"
         case .sessions: return "terminal"
-        case .notifications: return "bell"
         case .integrations: return "puzzlepiece.extension"
-        case .signatures: return "signature"
         case .editor: return "doc.text"
         case .diagnostics: return "stethoscope"
         }
@@ -43,7 +37,9 @@ extension AppModel.SettingsTab {
     var shotName: String {
         switch self {
         case .general: return "general"
-        case .account: return "accounts"
+        case .accounts: return "accounts"
+        case .account: return "account"
+        case .agentAccess: return "access"
         case .mailFilters: return "filters"
         case .sessions: return "agents"
         case .notifications: return "notifications"
@@ -73,6 +69,13 @@ enum MailSettingsWindow {
     }
 
     @MainActor static var isOpen: Bool { controller != nil }
+    /// The account the window is about.
+    @MainActor static var shown: AppModel? { controller?.model }
+
+    /// Another account came on screen: the open window is about that one now, on the same pane.
+    @MainActor static func follow(_ model: AppModel) {
+        controller?.follow(model)
+    }
 
     @MainActor static func close() { controller?.window.performClose(nil) }
 
@@ -117,12 +120,14 @@ final class MailSettingsNSWindow: NSWindow {
 /// Owns the Settings window while it is open; closing it releases everything (the next ⌘, builds it again).
 @MainActor
 final class MailSettingsController: NSObject, NSWindowDelegate {
-    static let width: CGFloat = 800
+    static func width(_ tab: AppModel.SettingsTab) -> CGFloat { tab.pane == .accounts ? 980 : 800 }
+    private var width: CGFloat { Self.width(model.settingsTab) }
     /// The icon toolbar under the title.
     static let toolbarHeight: CGFloat = 62
 
     let window: MailSettingsNSWindow
-    private let model: AppModel
+    private(set) var model: AppModel
+    private let host = NSHostingView(rootView: AnyView(EmptyView()))
     private let onClosed: () -> Void
     private var bag = Set<AnyCancellable>()
     /// The window has its first pane's height (set before it shows, without animation).
@@ -133,7 +138,7 @@ final class MailSettingsController: NSObject, NSWindowDelegate {
     init(model: AppModel, onClosed: @escaping () -> Void) {
         self.model = model
         self.onClosed = onClosed
-        window = MailSettingsNSWindow(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 560),
+        window = MailSettingsNSWindow(contentRect: NSRect(x: 0, y: 0, width: Self.width(model.settingsTab), height: 560),
                                       styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                                       backing: .buffered, defer: false)
         super.init()
@@ -149,27 +154,43 @@ final class MailSettingsController: NSObject, NSWindowDelegate {
         window.step = { [weak self] delta in self?.step(delta) }
         window.key = { [weak self] chars, isReturn in self?.model.settingsWindowKey(chars, isReturn: isReturn) ?? false }
         window.escape = { [weak self] in
-            guard let model = self?.model, model.signOutAsk != nil else { return false }
+            guard let model = self?.model else { return false }
+            if model.hub.removedAsk != nil { model.hub.handleRemovedAsk(isEscape: true, isReturn: false); return true }
+            guard model.signOutAsk != nil else { return false }
             model.handleSignOut(chars: "", isEscape: true, isReturn: false)
             return true
         }
-        let root = MailSettingsRoot(fit: { [weak self] height in self?.fit(contentHeight: height) })
-            .environmentObject(model).environmentObject(model.dataFolder).environmentObject(model.mail)
-            .environmentObject(model.mail.selection).environmentObject(model.look)
-        let host = NSHostingView(rootView: root)
         host.sizingOptions = []
         window.contentView = host
-        window.title = model.settingsTab.mailTitle
 
         if model.mail.previewOnly {
             // A preview draws off to the side, invisible and click-through, like the preview main window.
-            window.setFrame(NSRect(x: 0, y: 0, width: Self.width, height: 560), display: false)
+            window.setFrame(NSRect(x: 0, y: 0, width: width, height: 560), display: false)
             window.alphaValue = 0
             window.ignoresMouseEvents = true
         } else {
             place()
         }
         apply(model.look.appearance)
+        bind()
+    }
+
+    /// Another account's settings in the same window, on the same pane.
+    func follow(_ next: AppModel) {
+        guard next !== model else { return }
+        window.makeFirstResponder(nil)
+        SignatureAutosave.shared.flush()
+        next.settingsTab = model.settingsTab
+        model = next
+        bind()
+    }
+
+    private func bind() {
+        bag.removeAll()
+        let model = model
+        host.rootView = AnyView(MailSettingsRoot(fit: { [weak self] height in self?.fit(contentHeight: height) })
+            .environmentObject(model.mail.selection).accountEnvironment(model, model.hub).id(ObjectIdentifier(model)))
+        window.title = model.settingsTab.mailTitle
         model.look.$appearance.dropFirst().sink { [weak self] a in self?.apply(a) }.store(in: &bag)
         // The Terminal look has its Settings inside the main window.
         model.look.$look.sink { [weak self] look in
@@ -220,7 +241,7 @@ final class MailSettingsController: NSObject, NSWindowDelegate {
         window.setFrame(frame, display: false)
         if window.setFrameUsingName("MossMailSettings") {
             var f = window.frame
-            f.size.width = Self.width
+            f.size.width = width
             window.setFrame(f, display: false)
         }
         window.setFrameAutosaveName("MossMailSettings")
@@ -232,7 +253,7 @@ final class MailSettingsController: NSObject, NSWindowDelegate {
 
     private func step(_ delta: Int) {
         let all = AppModel.SettingsTab.mailOrder
-        guard let i = all.firstIndex(of: model.settingsTab) else { return }
+        guard let i = all.firstIndex(of: model.settingsTab.pane) else { return }
         let next = all[(i + delta + all.count) % all.count]
         withAnimation(MS.quick) { model.settingsTab = next }
     }
@@ -256,8 +277,11 @@ final class MailSettingsController: NSObject, NSWindowDelegate {
         let area = (window.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let wanted = ceil(titlebar + Self.toolbarHeight + 1 + contentHeight)
         let height = min(max(wanted, 240), area.height - 24)
-        guard abs(height - window.frame.height) > 0.5 else { fitted = true; return }
+        guard abs(height - window.frame.height) > 0.5 || window.frame.width != width else { fitted = true; return }
         var frame = window.frame
+        // Wider or narrower around its middle, so the toolbar's icons stay where they are.
+        frame.origin.x -= ((width - frame.width) / 2).rounded()
+        frame.size.width = width
         frame.origin.y += frame.height - height
         frame.size.height = height
         if !model.mail.previewOnly, frame.minY < area.minY + 8 { frame.origin.y = area.minY + 8 }
@@ -302,6 +326,7 @@ private struct PaneHeights: PreferenceKey {
 /// The window's content: the title row (drawn by AppKit), the icon toolbar and the pane.
 struct MailSettingsRoot: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var hub: AccountHub
     let fit: (CGFloat) -> Void
     @Namespace private var ns
 
@@ -325,7 +350,7 @@ struct MailSettingsRoot: View {
                 Rectangle().fill(MS.line).frame(height: 1)
                 ZStack(alignment: .top) {
                     MS.bg
-                    let tab = model.settingsTab
+                    let tab = model.settingsTab.pane
                     ScrollView(.vertical) {
                         MailSettingsPane(tab: tab)
                             .padding(.horizontal, 28).padding(.top, 20).padding(.bottom, 26)
@@ -339,16 +364,19 @@ struct MailSettingsRoot: View {
                     .transition(.opacity)
                 }
                 .onPreferenceChange(PaneHeights.self) { heights in
-                    if let h = heights[model.settingsTab] { fit(h) }
+                    if let h = heights[model.settingsTab.pane] { fit(h) }
                 }
             }
             .overlay {
                 if let ask = model.signOutAsk {
                     MailScrim { if !ask.busy { model.signOutAsk = nil } }.transition(.opacity)
-                    MailSignOutSheet(ask: ask).modifier(MailPanelPlacement(width: 520))
+                    MailSignOutSheet(ask: ask).modifier(MailPanelPlacement(width: 540))
+                } else if let ask = model.hub.removedAsk {
+                    MailScrim { if !ask.busy { model.hub.removedAsk = nil } }.transition(.opacity)
+                    MailRemovedSheet(ask: ask).modifier(MailPanelPlacement(width: 540))
                 }
             }
-            .animation(MS.spring, value: model.signOutAsk != nil)
+            .animation(MS.spring, value: model.signOutAsk != nil || hub.removedAsk != nil)
             .ignoresSafeArea(.container, edges: .top)
         }
     }
@@ -356,13 +384,13 @@ struct MailSettingsRoot: View {
     private var toolbar: some View {
         HStack(spacing: 2) {
             ForEach(AppModel.SettingsTab.mailOrder, id: \.self) { tab in
-                SettingsToolbarItem(tab: tab, on: tab == model.settingsTab, ns: ns) {
+                SettingsToolbarItem(tab: tab, on: tab == model.settingsTab.pane, ns: ns) {
                     withAnimation(MS.quick) { model.settingsTab = tab }
                 }
             }
         }
         .frame(maxWidth: .infinity)
-        .animation(MS.spring, value: model.settingsTab)
+        .animation(MS.spring, value: model.settingsTab.pane)
     }
 }
 
@@ -404,18 +432,14 @@ private struct SettingsToolbarItem: View {
 
 /// One pane's controls.
 struct MailSettingsPane: View {
-    @EnvironmentObject private var mail: MailController
     let tab: AppModel.SettingsTab
 
     var body: some View {
         switch tab {
         case .general: MSGeneralPane()
-        case .account: MSAccountsPane()
-        case .mailFilters: MSFiltersPane(filters: mail.filters)
+        case .accounts, .account, .notifications, .signatures, .mailFilters, .agentAccess: MSAccountsPane()
         case .sessions: MSAgentsPane()
-        case .notifications: MSNotificationsPane()
         case .integrations: MSIntegrationsPane()
-        case .signatures: MSSignaturesPane()
         case .editor: MSEditorPane()
         case .diagnostics: MSDiagnosticsPane()
         }

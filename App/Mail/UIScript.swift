@@ -65,9 +65,12 @@ enum UIScript {
             w.setFrameOrigin(NSPoint(x: -6000, y: 0))
             w.makeKey()
         }
+        write()
         Task { @MainActor in
             for step in steps {
-                await run(step, model)
+                await run(step, AccountHub.shared.current)
+                // After every step: a run that is stopped from outside still shows how far it got.
+                write()
                 try? await Task.sleep(nanoseconds: 120_000_000)
             }
             write()
@@ -183,6 +186,15 @@ enum UIScript {
         return r == KERN_SUCCESS ? Int(info.phys_footprint / 1_048_576) : -1
     }
 
+    /// Which accounts there are and what covers them; nothing for one account with nothing over it.
+    private static func accounts() -> String {
+        let hub = AccountHub.shared!
+        guard hub.several || hub.update.covers || !hub.update.notes.isEmpty else { return "" }
+        let all = hub.models.map { m in (m === hub.current ? "*" : "") + (m.mail.account?.title ?? "new") + (m.attention > 0 ? " \(m.attention)" : "") }
+        return "accounts \(all.joined(separator: ", ")) · update \(hub.update.page)"
+            + (hub.update.notes.isEmpty ? "" : " · notes \(hub.update.notes.map(\.number))") + " · "
+    }
+
     private static func run(_ step: String, _ model: AppModel) async {
         let parts = step.split(separator: " ", maxSplits: 1).map(String.init)
         let cmd = parts[0], arg = parts.count > 1 ? parts[1] : ""
@@ -223,7 +235,7 @@ enum UIScript {
                     lines.append("[term \(arg)] " + rows.filter { !$0.isEmpty }.joined(separator: "\n    "))
                 }
             }
-        case "state": lines.append("[\(arg)] " + state(model))
+        case "state": lines.append("[\(arg)] " + accounts() + state(model))
         case "menu": menu(arg)
         case "appearance": model.look.appearance = AppAppearance(rawValue: arg) ?? .light
         case "time":
@@ -284,6 +296,21 @@ enum UIScript {
                 cg.flags = f
                 if let e = NSEvent(cgEvent: cg) { NSApp.postEvent(e, atStart: false) }
             }
+        case "global":
+            let hub = model.hub, g = hub.global
+            let parts = g.sections.map { "\($0.model.accountTitle) \($0.shown.count)+\($0.hidden)\($0.part.running ? " running" : "")\($0.part.signedOut ? " signed-out kept \($0.part.kept.count)" : "")" }
+            lines.append("[global \(arg)] on \(model.accountTitle), \(model.screen), open \(hub.globalOpen), “\(g.current?.query ?? "")” \(g.current.map { "\($0.place)" } ?? "") [\(parts.joined(separator: ", "))] at \(g.selected.map { "\(hub.model($0.account)?.accountTitle ?? "?")/\($0.isMore ? "more" : g.result($0)?.subject ?? "?")" } ?? "nothing") marked \(g.marked.count) of \(g.history.count) searches")
+        case "hub":
+            // What the hub shows: the account that asks, and every hold and request.
+            let h = model.hub
+            lines.append("  hub: on screen \(h.current.accountTitle) · asking \(h.asking?.accountTitle ?? "-") · " + h.models.map { m in
+                "\(m.accountTitle): confirm=\(m.confirm?.record.subject ?? "-") hold=\(m.send.hold?.subject ?? "-") drafts=\(m.mail.drafts?.list().map { "\($0.status.rawValue)" }.joined(separator: ",") ?? "-")"
+            }.joined(separator: " | "))
+        case "settingskey":
+            // A bare key in the Mail look's Settings window (its own key handling); `ret` is return.
+            _ = MailSettingsWindow.shown?.settingsWindowKey(arg == "ret" ? "\r" : arg, isReturn: arg == "ret")
+        case "settingsshot":
+            MailSettingsWindow.writeShot(to: "\(out)/\(arg).png")
         case "undomoment":
             // `undomoment archive|batch|untrack`: the hint bar's undo moment, as after that action (the test copy is
             // read-only and can't archive).
@@ -398,8 +425,8 @@ enum UIScript {
         if noAnimation {
             var t = Transaction()
             t.disablesAnimations = true
-            if withTransaction(t, { model.handle(e, inText: inText, inEditor: inEditor) }) { if let line { AppLog.info("key", line) }; model.look.noteInput(keys: true); return }
-        } else if model.handle(e, inText: inText, inEditor: inEditor) { if let line { AppLog.info("key", line) }; model.look.noteInput(keys: true); return }
+            if withTransaction(t, { AccountHub.shared.handle(e, inText: inText, inEditor: inEditor) }) { if let line { AppLog.info("key", line) }; model.look.noteInput(keys: true); return }
+        } else if AccountHub.shared.handle(e, inText: inText, inEditor: inEditor) { if let line { AppLog.info("key", line) }; model.look.noteInput(keys: true); return }
         if flags.contains(.command), NSApp.mainMenu?.performKeyEquivalent(with: e) == true { return }
         if window.performKeyEquivalent(with: e) { return }
         window.sendEvent(e)

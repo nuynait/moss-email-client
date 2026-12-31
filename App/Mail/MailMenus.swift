@@ -12,8 +12,8 @@ import SwiftUI
 enum MailMenus {
     private static var controller: MailMenuController?
 
-    static func install(model: AppModel) {
-        let c = MailMenuController(model: model)
+    static func install(hub: AccountHub) {
+        let c = MailMenuController(hub: hub)
         controller = c
         c.start()
     }
@@ -72,18 +72,22 @@ private final class MenuCommand: NSObject {
 
 @MainActor
 final class MailMenuController: NSObject, NSMenuItemValidation {
-    private let model: AppModel
+    private let hub: AccountHub
+    /// The account on screen: the menus are about it.
+    private var model: AppModel { hub.current }
     private var added: [NSMenuItem] = []
     /// The look the added menus were made for: the View menu differs.
     private var addedFor: AppLook?
+    /// The account names in the Go menu.
+    private var addedAccounts: [String] = []
     private var bag = Set<AnyCancellable>()
 
-    init(model: AppModel) { self.model = model }
+    init(hub: AccountHub) { self.hub = hub }
 
     func start() {
         // The look can change while the app runs; SwiftUI may also rebuild the main menu, so look again when the app
         // comes forward.
-        model.look.$look.sink { [weak self] _ in DispatchQueue.main.async { self?.sync() } }.store(in: &bag)
+        hub.look.$look.sink { [weak self] _ in DispatchQueue.main.async { self?.sync() } }.store(in: &bag)
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in self?.sync() }.store(in: &bag)
         NotificationCenter.default.publisher(for: NSApplication.didUpdateNotification)
@@ -100,9 +104,11 @@ final class MailMenuController: NSObject, NSMenuItemValidation {
             guard let parent = item.menu else { return false }
             return parent === main || main.items.contains { $0.submenu === parent }
         }
-        let look = model.look.current
-        if !present || addedFor != look {
+        let look = hub.look.current
+        let accounts = hub.several ? hub.models.map(\.accountTitle) : []
+        if !present || addedFor != look || addedAccounts != accounts {
             remove()
+            addedAccounts = accounts
             add(to: main)
             addedFor = look
         }
@@ -221,6 +227,25 @@ final class MailMenuController: NSObject, NSMenuItemValidation {
                                           checked: { if case .tab(n) = $0.screen { return true } else { return false } })))
         }
         m.addItem(.separator())
+        if !addedAccounts.isEmpty {
+            for (i, name) in addedAccounts.enumerated() {
+                m.addItem(command(name, key: i < 9 ? "\(i + 1)" : "", mods: [.command],
+                                  MenuCommand(spec: nil, bare: false, applies: { $0.hub.stage == .open }, run: { m in
+                                      if m.hub.models.indices.contains(i) { m.hub.openMainWindow?(); m.hub.show(m.hub.models[i]) }
+                                  }, checked: { m in m.hub.models.indices.contains(i) && m.hub.models[i] === m })))
+            }
+            m.addItem(command("Previous Account", key: "[", mods: [.command, .shift],
+                              MenuCommand(spec: nil, bare: false, applies: { $0.hub.stage == .open }, run: { $0.hub.step(-1) })))
+            m.addItem(command("Next Account", key: "]", mods: [.command, .shift],
+                              MenuCommand(spec: nil, bare: false, applies: { $0.hub.stage == .open }, run: { $0.hub.step(1) })))
+            m.addItem(.separator())
+            m.addItem(command("Search All Accounts", key: "f", mods: [.command, .shift],
+                              MenuCommand(spec: nil, bare: false, applies: { $0.noDialog && $0.mail.accountState == .ready },
+                                          run: { $0.hub.openGlobalSearch() })))
+            m.addItem(command("Close Global Search", key: "", mods: [],
+                              MenuCommand(spec: nil, bare: false, applies: { $0.hub.globalOpen }, run: { $0.hub.global.close() })))
+            m.addItem(.separator())
+        }
         m.addItem(command("Back to the List", key: "", mods: [],
                           MenuCommand(spec: "⎋", bare: true, applies: { $0.threadOpen })))
         return m
@@ -337,6 +362,7 @@ struct MailLookSwitch<Mail: View, Terminal: View>: View {
 
 /// The menu bar icon's menu in the Mail look: the tracked counts, the topics that need you, and the app.
 struct MailMenuBarView: View {
+    @EnvironmentObject private var hub: AccountHub
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var folder: DataFolderMonitor
     @EnvironmentObject private var mail: MailController
@@ -346,7 +372,7 @@ struct MailMenuBarView: View {
             HStack(spacing: 8) {
                 Text("MOSS Mail").font(MS.font(13, .bold)).foregroundStyle(MS.ink)
                 Spacer()
-                Text(mail.account?.email ?? "Not signed in").font(MS.small).foregroundStyle(MS.muted).lineLimit(1)
+                Text(hub.several ? "\(hub.models.count) accounts" : (mail.account?.email ?? "Not signed in")).font(MS.small).foregroundStyle(MS.muted).lineLimit(1)
             }
             .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 4)
             if !folder.state.isReady {
@@ -362,7 +388,11 @@ struct MailMenuBarView: View {
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(MS.dangerBg))
                 .padding(.horizontal, 8).padding(.vertical, 4)
             }
-            if mail.accountState == .ready {
+            if hub.several {
+                MailMenuBarAccounts()
+                MailMenuSeparator()
+                MailAccountsStatus().padding(.horizontal, 14).padding(.vertical, 3)
+            } else if mail.accountState == .ready {
                 MailMenuBarTracked(tracking: model.tracking) { id in
                     model.showMainWindow()
                     model.openThread(id)
@@ -404,13 +434,9 @@ private struct MailMenuBarTracked: View {
     let openTracked: () -> Void
 
     var body: some View {
-        let needs = tracking.newResponses.map { ($0, TrackStatus.newResponse) } + tracking.repliesOwed.map { ($0, TrackStatus.replyOwed) }
-            + tracking.rows(.followUp).map { ($0, TrackStatus.followUp) }
+        let needs = tracking.needsYou
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                ForEach([TrackStatus.newResponse, .replyOwed, .followUp, .waiting], id: \.self) { s in tile(s) }
-            }
-            .padding(.horizontal, 8).padding(.vertical, 6)
+            MailMenuBarTiles(count: tracking.count, openTracked: openTracked)
             if !needs.isEmpty {
                 MailMenuHead(text: "Needs you").padding(.horizontal, 6)
                 VStack(spacing: 0) {
@@ -425,17 +451,120 @@ private struct MailMenuBarTracked: View {
                         .padding(.horizontal, 10)
                 }
             } else {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle").foregroundStyle(MS.ok)
-                    Text("Nothing needs you right now").foregroundStyle(MS.ink3)
+                MailMenuBarQuiet()
+            }
+        }
+    }
+}
+
+private struct MailMenuBarQuiet: View {
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "checkmark.circle").foregroundStyle(MS.ok)
+            Text("Nothing needs you right now").foregroundStyle(MS.ink3)
+        }
+        .font(MS.small).padding(.horizontal, 14).padding(.vertical, 6)
+    }
+}
+
+extension TrackingCenter {
+    /// New responses, replies owed and follow-ups, in that order.
+    var needsYou: [(ThreadRow, TrackStatus)] {
+        newResponses.map { ($0, .newResponse) } + repliesOwed.map { ($0, .replyOwed) } + rows(.followUp).map { ($0, .followUp) }
+    }
+}
+
+/// Several accounts: the counts of all of them, then what needs you, under its account. Accounts with nothing are left out.
+private struct MailMenuBarAccounts: View {
+    @EnvironmentObject private var hub: AccountHub
+    /// The one on screen; the others come through the hub.
+    @EnvironmentObject private var model: AppModel
+    private static let most = 4
+
+    var body: some View {
+        let busy = hub.models.map { (model: $0, needs: $0.tracking.needsYou) }.filter { !$0.needs.isEmpty }
+        VStack(alignment: .leading, spacing: 0) {
+            MailMenuBarTiles(count: { s in hub.models.reduce(0) { $0 + $1.tracking.count(s) } }) { go(busy.first?.model ?? model) { $0.goTab(2) } }
+            if busy.isEmpty { MailMenuBarQuiet() }
+            ForEach(busy, id: \.model.id) { m, needs in
+                let color = hub.color(of: m)
+                HStack(spacing: 7) {
+                    AccountTile(letter: m.accountLetter, color: color, size: 19)
+                    Text(m.accountTitle).font(MS.font(13, .bold)).foregroundStyle(color.text).lineLimit(1)
+                    Spacer(minLength: 0)
                 }
-                .font(MS.small).padding(.horizontal, 14).padding(.vertical, 6)
+                .padding(.horizontal, 5).padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(color.soft))
+                .padding(.horizontal, 8).padding(.top, 5).padding(.bottom, 2)
+                .accessibilityAddTraits(.isHeader)
+                VStack(spacing: 0) {
+                    ForEach(needs.prefix(Self.most), id: \.0.id) { row, s in
+                        MailMenuBarTopic(row: row, status: s, from: m.tracking.state(row.id)?.responseFrom) { go(m) { $0.openThread(row.id) } }
+                    }
+                }
+                .padding(.horizontal, 6)
+                if needs.count > Self.most {
+                    Button("\(needs.count - Self.most) more in \(m.accountTitle)") { go(m) { $0.goTab(2) } }
+                        .buttonStyle(MSButtonStyle(kind: .link, small: true))
+                        .padding(.horizontal, 10)
+                }
             }
         }
     }
 
+    private func go(_ m: AppModel, _ then: @escaping (AppModel) -> Void) {
+        hub.openMainWindow?()
+        hub.show(m) { then(m) }
+    }
+}
+
+/// One line for all accounts: when the last of them was updated, or which one has a problem.
+private struct MailAccountsStatus: View {
+    @EnvironmentObject private var hub: AccountHub
+    @EnvironmentObject private var mail: MailController
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 15)) { ctx in
+            let bad = hub.models.first { $0.mail.signInEnded } ?? hub.models.first { $0.mail.isStalled }
+            HStack(spacing: 6) {
+                Circle().fill(bad == nil ? MS.dot : MS.danger).frame(width: 7, height: 7)
+                Text(bad.map { m in
+                    "\(m.accountTitle): " + (m.mail.signInEnded ? "Google ended the sign-in" : "not updated for \(Format.span(ctx.date.timeIntervalSince(m.mail.stalledSince ?? ctx.date)))")
+                } ?? all(ctx.date))
+                    .font(MS.small).foregroundStyle(bad == nil ? MS.muted : MS.danger).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard let bad else { hub.models.forEach { $0.mail.retryNow() }; return }
+                hub.openMainWindow?()
+                hub.show(bad)
+            }
+            .help(bad == nil ? "Fetch now, in every account" : "Show this account")
+        }
+    }
+
+    private func all(_ now: Date) -> String {
+        let ready = hub.models.filter { !$0.setupUnfinished }
+        guard ready.allSatisfy({ $0.mail.lastFetchAt != nil }), let last = ready.compactMap(\.mail.lastFetchAt).min() else { return "Updating…" }
+        let ago = now.timeIntervalSince(last)
+        return "All accounts updated " + (ago < 60 ? "just now" : "\(Format.span(ago)) ago")
+    }
+}
+
+private struct MailMenuBarTiles: View {
+    let count: (TrackStatus) -> Int
+    let openTracked: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach([TrackStatus.newResponse, .replyOwed, .followUp, .waiting], id: \.self) { s in tile(s) }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+    }
+
     private func tile(_ s: TrackStatus) -> some View {
-        let n = tracking.count(s)
+        let n = count(s)
         let c = MailStatus.colors(s)
         return Button(action: openTracked) {
             VStack(alignment: .leading, spacing: 1) {

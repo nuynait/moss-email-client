@@ -32,7 +32,7 @@ struct SettingsView: View {
                 if tab == .account {
                     // The signed-in account's own settings (one group per account once there are several).
                     Rectangle().fill(Theme.border).frame(height: 1)
-                    Text("ACCOUNT · \(mail.account?.email ?? "not signed in")")
+                    Text("\(model.accountTitle.uppercased()) · \(mail.account?.email ?? "not signed in")")
                         .font(Theme.mono(11.5, .semibold)).tracking(1).foregroundStyle(Theme.faint).lineLimit(1)
                         .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 4)
                 }
@@ -67,7 +67,9 @@ struct SettingsView: View {
             Rectangle().fill(Theme.border).frame(height: 1)
             switch model.settingsTab {
             case .general: general
+            case .accounts: TerminalAccountsPanel()
             case .account: account
+            case .agentAccess: agentAccess
             case .mailFilters: FiltersPane(filters: mail.filters).padding(18)
             case .sessions: sessionsPanel
             case .notifications: notificationsPanel
@@ -276,26 +278,6 @@ struct SettingsView: View {
         .padding(.vertical, 6)
     }
 
-    /// Settings → Account → Track sent emails (`⇧L`).
-    private func trackSentRow(_ a: AccountRecord) -> some View {
-        let on = a.trackSent == true
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("SENT EMAILS").font(Theme.mono(12, .semibold)).tracking(1.2).foregroundStyle(Theme.faint)
-            HStack(alignment: .firstTextBaseline, spacing: 0) {
-                Text(" ").frame(width: 20, alignment: .leading)
-                Text("track sent emails").foregroundStyle(Theme.faint).frame(width: 150, alignment: .leading)
-                MossTag(on: on, small: true).frame(width: 128, alignment: .leading)
-                Text(on ? "on" : "off").font(Theme.mono(13.5, .semibold)).foregroundStyle(on ? Theme.amber : Theme.dim)
-                    .frame(width: 60, alignment: .leading)
-                KeyCap("⇧L"); Text(" toggle").foregroundStyle(Theme.amber).padding(.trailing, 16)
-                Text(on ? "every send starts tracked (⇧L turns it off on the confirm) · mail sent from Gmail web or the phone is tracked too"
-                        : "sends start untracked (⇧L tracks it on the confirm) · a reply in a tracked thread keeps it")
-                    .foregroundStyle(Theme.dimmer).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.vertical, 6)
-    }
-
     private var account: some View {
         VStack(alignment: .leading, spacing: 14) {
             if let a = mail.account {
@@ -304,8 +286,8 @@ struct SettingsView: View {
                     Text(a.email).foregroundStyle(Theme.bright)
                     if mail.devReadOnly { Text("read-only dev token").foregroundStyle(Theme.amber) }
                 }
+                TerminalIdentity(a: a)
                 trackingLabels(a)
-                trackSentRow(a)
                 HStack(spacing: 10) {
                     Text("stored threads").foregroundStyle(Theme.faint).frame(width: 140, alignment: .leading)
                     Text("\(mail.counts[.all] ?? 0)").foregroundStyle(Theme.text)
@@ -316,18 +298,15 @@ struct SettingsView: View {
                         .foregroundStyle(Theme.text)
                 }
                 googleClient(a)
-                AgentAccessPanel(access: model.agentAccess, showSetupKeys: false)
-                    .padding(14).overlay(Rectangle().stroke(Theme.border, lineWidth: 1))
                 HStack(spacing: 10) {
-                    KeyCap("g")
-                    Text(model.agentAccess.signedIn ? "agent access" : "set up agent access").foregroundStyle(Theme.amber)
-                    Text(model.agentAccess.signedIn ? "sign-in, test, setup" : "client + read-only sign-in, in MOSS Mail's project").foregroundStyle(Theme.dimmer)
-                    if model.agentAccess.signedIn { KeyCap("t"); Text("test").foregroundStyle(Theme.amber) }
+                    Text("sign-in").foregroundStyle(Theme.faint).frame(width: 140, alignment: .leading)
+                    if mail.signInEnded { Text("Google ended it").foregroundStyle(Theme.red) }
+                    KeyCap("i"); Text(mail.signingInAgain ? "waiting for Google…" : "sign in again").foregroundStyle(mail.signInEnded ? Theme.amber : Theme.dimmer)
                 }
                 HStack(spacing: 10) {
                     KeyCap("x")
-                    Text("sign out").foregroundStyle(Theme.amber)
-                    Text("asks whether the mail on this Mac stays").foregroundStyle(Theme.dimmer)
+                    Text("remove account").foregroundStyle(Theme.amber)
+                    Text("asks whether its mail on this Mac stays").foregroundStyle(Theme.dimmer)
                 }
                 .padding(.top, 8)
             } else {
@@ -340,18 +319,32 @@ struct SettingsView: View {
 
     /// The OAuth client the account signed in with, and what this Mac's agents asked Google today.
     @ViewBuilder private func googleClient(_ a: AccountRecord) -> some View {
-        let path = a.googleClient.resolvedPath
-        let own = path == a.googleClient.path
+        let path = AccountClient(folder: mail.dataFolder, accountId: a.id).resolved(a.googleClient)
+        let own = path != nil && path != a.googleClient.bundledPath
         HStack(spacing: 10) {
             Text("Google client").foregroundStyle(Theme.faint).frame(width: 140, alignment: .leading)
-            Text(path == nil ? "no client file" : own ? "clients/\((a.googleClient.path as NSString).lastPathComponent)" : "built into MOSS Mail")
+            Text(path == nil ? "no client file" : own ? "your own client file" : "built into MOSS Mail")
                 .foregroundStyle(Theme.text)
             Text((a.googleClient == .workspace ? "Google Workspace" : "personal Gmail") + " · desktop app client").foregroundStyle(Theme.dimmer)
             if own {
                 KeyCap("f"); Text("show in Finder").foregroundStyle(Theme.amber)
             }
         }
-        if model.agentAccess.signedIn { AgentRequestsLine(access: model.agentAccess) }
+    }
+
+    /// Settings → Agent access: this account's sign-in for agents.
+    private var agentAccess: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            AgentAccessPanel(access: model.agentAccess, showSetupKeys: false)
+            if model.agentAccess.signedIn { AgentRequestsLine(access: model.agentAccess) }
+            HStack(spacing: 10) {
+                KeyCap("g")
+                Text(model.agentAccess.signedIn ? "agent access" : "set up agent access").foregroundStyle(Theme.amber)
+                Text(model.agentAccess.signedIn ? "sign-in, test, setup" : "client + read-only sign-in, in MOSS Mail's project").foregroundStyle(Theme.dimmer)
+                if model.agentAccess.signedIn { KeyCap("t"); Text("test").foregroundStyle(Theme.amber) }
+            }
+        }
+        .font(Theme.mono(13.5)).padding(18)
     }
 
     /// Its own view: the count changes while agents read, and only this line is drawn again.
@@ -508,17 +501,17 @@ struct SettingsView: View {
     // MARK: notifications
 
     private var notificationsPanel: some View {
-        let s = AppSettings.load()
+        let n = mail.account?.notify ?? AccountNotifications()
         return VStack(alignment: .leading, spacing: 0) {
-            notificationRow(0, "Tracked thread replies", on: s.notifyTrackedReplies,
+            notificationRow(0, "Tracked thread replies", on: n.trackedReplies,
                             "a new email from someone else in a tracked thread, whatever its status (finished threads aside)")
-            notificationRow(1, "  └ wait for its summary", on: s.notifyTrackedAfterSummary, dimmed: !s.notifyTrackedReplies || !SummarySettings.autoMessages,
+            notificationRow(1, "  └ wait for its summary", on: n.afterSummary, dimmed: !n.trackedReplies || !SummarySettings.autoMessages,
                             SummarySettings.autoMessages
                                 ? "the notification waits until the message summary is written and shows it · a failed summary notifies at once · never more than 20 min late"
                                 : "message summaries are off (Settings → Sessions) · notifications go out at once")
-            notificationRow(2, "Replies in any thread", on: s.notifyThreadReplies,
+            notificationRow(2, "Replies in any thread", on: n.threadReplies,
                             "a new email in a thread that already has messages, tracked or not")
-            notificationRow(3, "Every new email", on: s.notifyAllMail,
+            notificationRow(3, "Every new email", on: n.allMail,
                             "any email that arrives in the inbox, new threads included")
             Text("Each email notifies once, under the narrowest option that is on: tracked reply, then reply, then new email. More than three at once: one notification with the count. A click opens the thread.")
                 .font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)

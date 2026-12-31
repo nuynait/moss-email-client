@@ -20,8 +20,9 @@ final class MailSetupFlow: ObservableObject {
     /// The data folder on the welcome card couldn't be made.
     @Published var folderError: String?
     @Published var agentWay: Way = .file
-    /// The first download's card over the inbox, from the moment the rules step ends until the person closes it.
-    @Published var firstDownload = false
+
+    /// Another account's setup begins like the first one did.
+    func startAgain() { (clientWay, agentWay) = (.file, .file) }
 }
 
 // MARK: routing
@@ -32,7 +33,7 @@ struct MailSetupContent: View {
     @EnvironmentObject private var folder: DataFolderMonitor
     @EnvironmentObject private var mail: MailController
 
-    private enum Stage: Hashable { case missing, opening, storage, login, signingIn, agent, tools, filters, none }
+    private enum Stage: Hashable { case missing, opening, storage, login, signingIn, name, agent, tools, filters, none }
 
     private var stage: Stage {
         guard folder.state.isReady else { return .missing }
@@ -41,6 +42,7 @@ struct MailSetupContent: View {
         case .signedOut, .failed: return .login
         case .storageFailed: return .storage
         case .signingIn: return .signingIn
+        case .filtersStep where model.nameStep, .ready where model.nameStep: return .name
         case .filtersStep where model.agentStep, .ready where model.agentStep: return .agent
         case .filtersStep where model.toolsStep: return .tools
         case .filtersStep: return .filters
@@ -58,12 +60,13 @@ struct MailSetupContent: View {
                 if case .storageFailed(let why, let inaccessible) = mail.accountState {
                     MailStorageFailed(why: why, inaccessible: inaccessible, path: folder.path).transition(.opacity)
                 }
-            case .login, .signingIn, .agent, .tools, .filters:
+            case .login, .signingIn, .name, .agent, .tools, .filters:
                 MailSetupFrame(step: step, sessions: mail.sessions, showsAgent: stage == .login || stage == .agent) {
                     Group {
                         switch stage {
                         case .login: MailClientStep(setup: mail.clientSetup, sessions: mail.sessions)
                         case .signingIn: MailSignInStep()
+                        case .name: if let f = model.nameForm { MailNameStep(form: f) }
                         case .agent: MailAgentAccessStep(access: model.agentAccess, sessions: mail.sessions)
                         case .tools: MailAgentToolsStep(tools: model.tools)
                         default: MailFiltersStep(filters: mail.filters)
@@ -80,13 +83,14 @@ struct MailSetupContent: View {
         .animation(MS.spring, value: stage)
     }
 
-    private var step: Int {
+    private var step: SetupStep {
         switch stage {
-        case .signingIn: return 2
-        case .agent: return 3
-        case .tools: return 4
-        case .filters: return 5
-        default: return 1
+        case .signingIn: return .signIn
+        case .name: return .name
+        case .agent: return .agent
+        case .tools: return .tools
+        case .filters: return .filters
+        default: return .client
         }
     }
 }
@@ -107,8 +111,10 @@ struct MailSetupBackdrop: View {
 
 /// The steps across the top of a setup card.
 struct MailSetupSteps: View {
-    let current: Int
-    static let names = ["Look", "Google client", "Sign in", "Agent access", "Agent tools", "Mail filters", "Download"]
+    @EnvironmentObject private var model: AppModel
+    let step: SetupStep
+    private var steps: [SetupStep] { SetupStep.all(adding: model.isAdding) }
+    private var current: Int { steps.firstIndex(of: step) ?? 0 }
 
     var body: some View {
         // Every name when the card is wide enough; else only the current step's name.
@@ -122,9 +128,9 @@ struct MailSetupSteps: View {
     }
 
     private func row(allNames: Bool) -> some View {
-        HStack(spacing: 8) {
-            ForEach(Array(Self.names.enumerated()), id: \.offset) { i, name in
-                HStack(spacing: 7) {
+        HStack(spacing: 5) {
+            ForEach(Array(steps.map(\.rawValue).enumerated()), id: \.offset) { i, name in
+                HStack(spacing: 6) {
                     dot(i)
                     if allNames || i == current {
                         Text(name)
@@ -134,8 +140,8 @@ struct MailSetupSteps: View {
                     }
                 }
                 .help(name)
-                if i < Self.names.count - 1 {
-                    Capsule().fill(i < current ? MS.btn : MS.line2).frame(height: 1.5).frame(minWidth: 10)
+                if i < steps.count - 1 {
+                    Capsule().fill(i < current ? MS.btn : MS.line2).frame(height: 1.5).frame(minWidth: 6)
                 }
             }
         }
@@ -159,7 +165,7 @@ struct MailSetupSteps: View {
 
 /// A setup card: the steps, the step's content, and the setup agent's pane beside it while one exists.
 struct MailSetupFrame<Content: View>: View {
-    let step: Int
+    let step: SetupStep
     @ObservedObject var sessions: AgentSessions
     var showsAgent = true
     @ViewBuilder let content: () -> Content
@@ -168,7 +174,7 @@ struct MailSetupFrame<Content: View>: View {
         let agent = showsAgent ? sessions.session(kind: .googleSetup) : nil
         HStack(spacing: 18) {
             VStack(spacing: 0) {
-                MailSetupSteps(current: step)
+                MailSetupSteps(step: step)
                 content()
             }
             .frame(width: agent == nil ? 860 : 600)
@@ -375,6 +381,7 @@ struct MailClientStep: View {
             kindPicker.padding(.bottom, 16)
             if setup.hasClient {
                 readyCard
+                if model.isAdding, setup.canStartOver, setup.kind == .workspace { MailReuseClient(setup: setup).padding(.top, 10) }
             } else {
                 ways
             }
@@ -387,7 +394,12 @@ struct MailClientStep: View {
             }
             if let e = setup.clientError { MailErrorLine(text: e).padding(.top, 14) }
         } footer: {
-            MButton("Back", small: false, help: "Pick the look again") { withAnimation(MS.spring) { look.look = nil } }
+            if model.isAdding {
+                MailFinishLater()
+                MButton("Cancel", kind: .ghost, small: false, help: "Don't add an account (x)") { model.hub.dropSetup(model) }
+            } else {
+                MButton("Back", small: false, help: "Pick the look again") { withAnimation(MS.spring) { look.look = nil } }
+            }
             MailGuideButton(id: "google-client")
             Spacer()
             if !setup.hasClient {
@@ -605,6 +617,7 @@ struct MailSignInStep: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 scopes.frame(width: 290)
             }
+            if mail.clientSetup.kind == .personal { otherAccount.padding(.top, 14) }
         } footer: {
             MButton("Cancel", small: false, help: "Stop signing in (esc)") { mail.cancelSignIn() }
             MailGuideButton(id: "sign-in")
@@ -612,6 +625,15 @@ struct MailSignInStep: View {
             MailWaitingButton(title: "Waiting for Google…")
         }
         .animation(MS.spring, value: current)
+    }
+
+    private var otherAccount: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "info.circle").foregroundStyle(MS.accent)
+            Text("Does Google say client_user_mismatch? Then this client file was made by another Gmail account. Cancel, and make one with this account: it is one short form.")
+                .foregroundStyle(MS.ink3).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(MS.small)
     }
 
     private func row(_ i: Int, _ title: String) -> some View {
@@ -678,16 +700,19 @@ struct MailAgentAccessStep: View {
                 feature("hand.raised", "You approve", "Google's questions show up here, in the app")
             }
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.bottom, 18)
+            .padding(.bottom, 12)
+            Text("Without this step, agents can already read the mail that is stored on this Mac, in every account.")
+                .font(MS.small).foregroundStyle(MS.muted).fixedSize(horizontal: false, vertical: true).padding(.bottom, 16)
             status.padding(.bottom, 14)
             if !access.hasClient { clientCard }
             if access.signedIn { usage }
             if let e = access.error { MailErrorLine(text: e).padding(.top, 12) }
         } footer: {
+            MailFinishLater()
             MailGuideButton(id: "agent-access")
             Spacer()
             MButton(access.signedIn ? "Done" : "Skip for Now", kind: .ghost, small: false,
-                    help: access.signedIn ? "Done (s)" : "Skip · Settings → Account sets it up later (s)") { model.leaveAgentStep() }
+                    help: access.signedIn ? "Done (s)" : "Skip · Settings → Accounts sets it up later (s)") { model.leaveAgentStep() }
             if access.signedIn {
                 MButton("Continue", kind: .primary, small: false, help: "Continue (↩)", key: "↩") { model.leaveAgentStep() }
             } else if access.signingIn {
@@ -806,24 +831,24 @@ struct MailAgentAccessStep: View {
 /// Over the inbox once the rules step ends: how far the first download is. The app is usable behind it.
 struct MailFirstDownloadOverlay: View {
     @EnvironmentObject private var mail: MailController
-    @ObservedObject private var flow = MailSetupFlow.shared
+    @EnvironmentObject private var model: AppModel
     @ObservedObject private var login = LoginItem.shared
 
     var body: some View {
         ZStack {
-            if flow.firstDownload && mail.accountState == .ready {
+            if mail.firstDownload && mail.accountState == .ready {
                 MSSheet(width: 640) { card }
             }
         }
-        .animation(MS.spring, value: flow.firstDownload)
+        .animation(MS.spring, value: mail.firstDownload)
         .onChange(of: mail.accountState) { old, new in
-            if old == .filtersStep && new == .ready { flow.firstDownload = true }
+            if old == .filtersStep && new == .ready { mail.firstDownload = true }
         }
     }
 
     private var card: some View {
         VStack(spacing: 0) {
-            MailSetupSteps(current: 6)
+            MailSetupSteps(step: .download)
             VStack(alignment: .leading, spacing: 0) {
                 MailHero(icon: "arrow.down.circle", title: allDone ? "Your mail is here" : "Downloading your mail",
                          text: "You can start using the app now. Newest mail comes first; older mail keeps arriving in the background.")
@@ -839,7 +864,7 @@ struct MailFirstDownloadOverlay: View {
                     Spacer(minLength: 0)
                 }
                 .msCard(padding: 12)
-                HStack(spacing: 10) {
+                if !model.isAdding { HStack(spacing: 10) {
                     Image(systemName: "power").foregroundStyle(MS.accent)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Open MOSS Mail at login").font(MS.font(13, .semibold))
@@ -849,14 +874,14 @@ struct MailFirstDownloadOverlay: View {
                     Spacer(minLength: 8)
                     MSSwitch(login.on, label: "Open MOSS Mail at login (l)") { login.set($0) }
                 }
-                .msCard(padding: 12).padding(.top, 10)
+                .msCard(padding: 12).padding(.top, 10) }
             }
             .padding(.horizontal, 32).padding(.top, 24).padding(.bottom, 22)
             HStack {
                 MailGuideButton(id: "first-download")
                 Text(allDone ? "All done" : "Keeps going while you work").font(MS.small).foregroundStyle(MS.muted)
                 Spacer()
-                MButton("Open the Inbox", kind: .primary, small: false, help: "Close this and use the app (↩)", key: "↩") { flow.firstDownload = false }
+                MButton("Open the Inbox", kind: .primary, small: false, help: "Close this and use the app (↩)", key: "↩") { mail.firstDownload = false }
             }
             .padding(.horizontal, 26).padding(.vertical, 14)
             .overlay(alignment: .top) { Rectangle().fill(MS.line).frame(height: 1) }
@@ -1112,7 +1137,7 @@ struct MailLookPicker: View {
                 MailSetupBackdrop().ignoresSafeArea()
             }
             VStack(spacing: 0) {
-                if !returning { MailSetupSteps(current: 0) }
+                if !returning { MailSetupSteps(step: .look) }
                 VStack(alignment: .leading, spacing: 0) {
                     MailHero(icon: "envelope.open",
                              title: returning ? "Choose how MOSS Mail looks" : "Welcome to MOSS Mail",
@@ -1338,7 +1363,7 @@ extension AppModel {
         let sessions = mail.sessions
         agentStep = false
         if let agent = sessions.session(kind: .googleSetup) { sessions.delete(agent) }
-        mail.notice = agentAccess.signedIn ? "agent access is on · agents use mossmail gmail" : "agent access skipped · Settings → Account sets it up later"
+        mail.notice = agentAccess.signedIn ? "agent access is on · agents use mossmail gmail" : "agent access skipped · Settings → Accounts sets it up later"
     }
 
     /// Keys that come before everything else: the message field of 7:sessions leaves on `esc` (both looks); the look
@@ -1368,11 +1393,11 @@ extension AppModel {
             }
             return true
         }
-        if flow.firstDownload, mail.accountState == .ready, !inText, agentPicker == nil, question == nil {
-            if isReturn || isEscape { flow.firstDownload = false }
+        if mail.firstDownload, mail.accountState == .ready, !inText, agentPicker == nil, question == nil {
+            if isReturn || isEscape { mail.firstDownload = false }
             if chars == "?" { openHelp() }
             if chars == "h" { GuideWindow.open(self, "first-download") }
-            if chars == "l" { LoginItem.shared.toggle() }
+            if chars == "l", !isAdding { LoginItem.shared.toggle() }
             return true
         }
         // The client step's keys also pick the matching way, so its card opens (the key still does its job).
@@ -1391,12 +1416,12 @@ extension AppModel {
     var mailHelpContext: String? {
         guard look.isMail else { return nil }
         if look.look == nil { return "lookPicker" }
-        if MailSetupFlow.shared.firstDownload, mail.accountState == .ready { return "firstDownload" }
+        if mail.firstDownload, mail.accountState == .ready { return "firstDownload" }
         if isPaused, !isSettingsScreen { return "dataFolder" }
         return nil
     }
 
-    private var isSettingsScreen: Bool { if case .settings = screen { return true }; return false }
+    var isSettingsScreen: Bool { if case .settings = screen { return true }; return false }
 
     private var isSignedOutOrFailed: Bool {
         switch mail.accountState {
@@ -1426,9 +1451,10 @@ extension MailPreviewHooks {
         case "signin": mail.showStateForPreview(.signingIn(step: 1, url: nil))
         case "agent": model.agentStep = true; mail.showStateForPreview(.filtersStep)
         case "agent-steps": model.agentStep = true; flow.agentWay = .steps; mail.showStateForPreview(.filtersStep)
+        case "name": model.nameFormShown = true; mail.forgetNameForPreview(); mail.showStateForPreview(.filtersStep)
         case "tools": model.toolsStep = true; mail.showStateForPreview(.filtersStep)
         case "filters": mail.filters.refresh(); mail.showStateForPreview(.filtersStep)
-        case "download": flow.firstDownload = true
+        case "download": mail.firstDownload = true
         default: break
         }
     }

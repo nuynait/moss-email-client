@@ -5,6 +5,7 @@ import SwiftUI
 /// in the pane on the right), then `↩` signs in with Google in the browser.
 struct LoginView: View {
     @EnvironmentObject private var mail: MailController
+    @EnvironmentObject private var model: AppModel
     @ObservedObject private var setup: GoogleClientSetup
     @ObservedObject private var sessions: AgentSessions
 
@@ -37,6 +38,7 @@ struct LoginView: View {
         Text("Mail, drafts and session records are stored in your library (\(AppModel.tildePath(mail.dataFolder.path))). The sign-in token is kept there too, readable only by your Mac user.")
             .font(Theme.mono(13)).foregroundStyle(Theme.dim).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
         AccountKindPicker(setup: setup).padding(.top, 4)
+        TerminalFinishLater()
         if setup.hasClient {
             HStack(spacing: 10) {
                 Text("↩  Sign in with Google").font(Theme.mono(14, .semibold)).foregroundStyle(Theme.background)
@@ -44,8 +46,17 @@ struct LoginView: View {
                 KeyHint("h", label: "guide")
                 KeyHint("⌘,", label: "settings")
                 KeyHint("?", label: "keys")
+                if model.isAdding { KeyHint("x", label: "don't add") }
             }
             .padding(.top, 8)
+            if setup.canStartOver {
+                HStack(spacing: 10) {
+                    KeyHint("n", label: "another client file")
+                    Text(setup.kind == .workspace ? "this one works for every account of the same Workspace · another company needs its own"
+                         : "this one works only for the Gmail account that made it").foregroundStyle(Theme.dimmer)
+                }
+                .font(Theme.mono(12.5))
+            }
         } else {
             GoogleClientSetupPanel(setup: setup)
         }
@@ -117,6 +128,10 @@ struct SignInView: View {
                 KeyHint("y", label: "copy sign-in link")
                 KeyHint("esc", label: "cancel")
                 KeyHint("h", label: "guide")
+            }
+            if mail.clientSetup.kind == .personal {
+                Text("Google says client_user_mismatch? Then this client file was made by another Gmail account: cancel, press n and make one with this account.")
+                    .font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer).fixedSize(horizontal: false, vertical: true)
             }
         }
     }

@@ -193,8 +193,7 @@ struct MailImagePreviewSheet: View {
             Spacer(minLength: 12)
             IconButton(icon: "minus.magnifyingglass", help: "Zoom out (−)") { preview.canvas?.perform(.zoomOut) }
             IconButton(icon: "plus.magnifyingglass", help: "Zoom in (+)") { preview.canvas?.perform(.zoomIn) }
-            IconButton(icon: "arrow.up.left.and.arrow.down.right", help: "Fit (0)") { preview.canvas?.perform(.fit) }
-            IconButton(icon: "1.magnifyingglass", help: "Actual size (1)") { preview.canvas?.perform(.actualPixels) }
+            IconButton(icon: "1.magnifyingglass", help: "Real size, or fit to the window again (0 or ⌘0)") { preview.canvas?.perform(.fitOrReal) }
             IconButton(icon: "rotate.left", help: "Rotate left ([)") { preview.canvas?.perform(.rotateLeft) }
             IconButton(icon: "rotate.right", help: "Rotate right (])") { preview.canvas?.perform(.rotateRight) }
             Rectangle().fill(MS.line2).frame(width: 1, height: 18).padding(.horizontal, 6)

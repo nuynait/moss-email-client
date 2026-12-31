@@ -146,6 +146,7 @@ public enum DraftError: Error, CustomStringConvertible {
     case versionGone(Int)
     case sameAsNow(Int)
     case notEditable(String)
+    case staysInAccount
 
     public var description: String {
         switch self {
@@ -154,6 +155,7 @@ public enum DraftError: Error, CustomStringConvertible {
         case .sendInProgress: return "this draft is being sent"
         case .versionGone(let n): return "version v\(n) is not kept (only the newest are)"
         case .sameAsNow(let n): return "v\(n) is the same as the draft now"
+        case .staysInAccount: return "a reply or a forward stays in its account"
         case .notEditable(let status): return "the draft is \(status); it can't change now"
         }
     }
@@ -181,6 +183,9 @@ public struct DraftStore: Sendable {
     }
 
     public func load(_ id: String) -> DraftRecord? { folder.readJSON(DraftRecord.self, at: dir(id) + "/draft.json") }
+
+    /// A draft of this account, or one it sent.
+    public func has(_ id: String) -> Bool { id.hasPrefix("d-") && (load(id) != nil || sentRecord(id) != nil) }
 
     public func body(_ id: String) -> String {
         (try? String(contentsOfFile: dir(id) + "/draft.md", encoding: .utf8)) ?? ""
@@ -251,6 +256,26 @@ public struct DraftStore: Sendable {
     public func delete(_ id: String, by: String) throws {
         try folder.remove(dir(id))
         try events.append(Event(type: "draft.deleted", account: accountId, by: by, fields: ["draftId": id]))
+    }
+
+    /// A new email goes out from another account (DESIGN.md §46): the whole draft moves there, with its versions and
+    /// files. One that ends with a signature of this account gets the other's default instead.
+    @discardableResult
+    public func move(_ id: String, to other: DraftStore, email: String, now: Date = Date()) throws -> DraftRecord {
+        guard var r = load(id) else { throw DraftError.notFound(id) }
+        guard r.kind == .new, r.threadId == nil else { throw DraftError.staysInAccount }
+        guard r.status != .sending else { throw DraftError.sendInProgress }
+        let text = body(id)
+        let mine = MailStore(folder: folder, accountId: accountId).loadSignatures()
+        let theirs = MailStore(folder: folder, accountId: other.accountId).loadSignatures()
+        // One rename: at no moment is it in both accounts or in neither.
+        try FileManager.default.createDirectory(atPath: other.root, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(atPath: dir(id), toPath: other.dir(id))
+        r.from = email
+        try other.folder.writeJSON(r, to: other.dir(id) + "/draft.json")
+        try other.events.append(Event(type: "draft.moved", account: other.accountId, by: "user", fields: ["draftId": id, "from": accountId]))
+        guard mine.current(in: text) != nil else { return r }
+        return try other.save(r, body: mine.swap(in: text, to: theirs.defaultSignature), by: "user", now: now)
     }
 
     /// Copies a file into the draft's `attachments/` folder; returns the relative path.

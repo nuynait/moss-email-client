@@ -19,6 +19,19 @@ final class AgentSessions: ObservableObject {
     }
 
     private var store: AgentSessionStore?
+    /// Whose sessions these are (DESIGN.md §46); nil while the account is being added.
+    private var accountId: String?
+    /// Also the ones without an account, from before there were several.
+    private var ownsOthers = false
+
+    func own(_ id: String?, others: Bool) {
+        // The setup's session goes on as the new account's.
+        if accountId == nil, let id { for var r in sessions where r.accountId == nil { r.accountId = id; save(r) } }
+        guard accountId != id || ownsOthers != others else { return }
+        accountId = id
+        ownsOthers = others
+        if store != nil { reload() }
+    }
 
     /// tmux inside the app (scripts/vendor.sh builds it). Homebrew's is never used, so a Mac without it works too.
     nonisolated static let tmuxPath = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/tmux").path
@@ -99,7 +112,7 @@ final class AgentSessions: ObservableObject {
 
     func reload() {
         guard let store else { return }
-        sessions = store.list()
+        sessions = store.list().filter { $0.accountId == accountId || ($0.accountId == nil && ownsOthers) }
         refreshLive()
     }
 
@@ -191,7 +204,7 @@ final class AgentSessions: ObservableObject {
         guard let store else { throw SessionError("the library is not there") }
         let id = AgentSessionRecord.newId()
         let record = AgentSessionRecord(id: id, kind: kind, agent: choice.agent, model: choice.model, effort: choice.effort,
-                                        title: title, accountId: accountId, threadId: threadId, workdir: store.workdir(id))
+                                        title: title, accountId: accountId ?? self.accountId, threadId: threadId, workdir: store.workdir(id))
         try store.create(record)
         try SessionContext.write(for: record, prompt: prompt)
         for (name, text) in files { try text.write(toFile: record.workdir + "/" + name, atomically: true, encoding: .utf8) }
@@ -226,7 +239,7 @@ final class AgentSessions: ObservableObject {
         let script = """
         \(AgentCatalog.pathSetup)
         if ! command -v \(binary) >/dev/null; then echo "\(record.agent.title) (\(binary)) is not installed."; exit 1; fi
-        \(record.launchCommand(allowedTools: record.agent == .claude ? allowedTools + ["Bash(./wake-me:*)"] : [], resume: resume, prompt: prompt))
+        \(record.launchCommand(allowedTools: record.agent == .claude ? allowedTools + ["Bash(./wake-me:*)"] + (record.kind == .repair ? ["Bash(./library-repair:*)"] : []) : [], resume: resume, prompt: prompt))
         """
         let config = tmuxConfig, browser = browserSocketDir
         let r = try changes.sync { () throws -> RunResult in
@@ -235,6 +248,7 @@ final class AgentSessions: ObservableObject {
                                       "-s", record.tmuxSession, "-c", record.workdir, "-x", "160", "-y", "48",
                                       "-e", "AGENT_BROWSER_SOCKET_DIR=" + browser,
                                       "-e", "MOSSMAIL_SESSION_ID=" + record.id,
+                                      "-e", "MOSSMAIL_ACCOUNT=" + (record.accountId ?? ""),
                                       "-e", "AGENT_BROWSER_SESSION=" + SessionBrowser.sessionName(record),
                                       "/bin/zsh", "-l", "-c", script])
         }
@@ -459,6 +473,14 @@ final class AgentSessions: ObservableObject {
         // Two reads in a row: between two steps an agent can look done for a moment.
         if !job, w.idleReads >= 2 { stop(r); return }
         watched[r.id] = w
+    }
+
+    /// Its turn is over: it waits for the person, or it ended. Read from its screen, so also right while its pane is open
+    /// (`needsYou` is about panes nobody looks at).
+    nonisolated static func waits(_ r: AgentSessionRecord) -> Bool {
+        guard let lines = screen(r) else { return true }
+        let state = AgentScreen.state(lines, agent: r.agent)
+        return state == .idle || state == .needsYou
     }
 
     nonisolated private static func screen(_ r: AgentSessionRecord) -> [String]? {

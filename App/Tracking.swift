@@ -130,9 +130,9 @@ final class TrackingCenter: ObservableObject {
         let window = AppSettings.load().replyWindow
         var next: [String: TrackingState] = [:]
         var due: [Due] = []
-        let settings = AppSettings.load()
-        let notifyTracked = settings.notifyTrackedReplies
-        let afterSummary = settings.notifyTrackedAfterSummary && SummarySettings.autoMessages
+        let wanted = account.notify
+        let notifyTracked = wanted.trackedReplies
+        let afterSummary = wanted.afterSummary && SummarySettings.autoMessages
         for row in rows {
             let key = "\(row.lastDate.timeIntervalSince1970)-\(row.messageCount)"
             if facts[row.id]?.key != key, let t = store.loadThread(row.id) {
@@ -208,28 +208,27 @@ final class TrackingCenter: ObservableObject {
     /// in any thread, any new email. One notification per message: a reply in a tracked thread is left to
     /// `refresh` when that option is on; otherwise it counts as a reply like any other.
     func notifyArrivals(_ arrivals: [SyncEngine.Arrival]) {
-        let settings = AppSettings.load()
-        guard settings.notifyThreadReplies || settings.notifyAllMail else { return }
+        guard let notify = mail.account?.notify, notify.threadReplies || notify.allMail else { return }
         var posts: [(id: String, title: String, subject: String, body: String, thread: String)] = []
         for a in arrivals {
             guard let (thread, messages) = mail.thread(a.threadId), let m = messages.first(where: { $0.id == a.messageId }) else { continue }
             let status = states[a.threadId]?.status ?? records[a.threadId]?.manual
             let tracked = mail.isTracked(labels: thread.labelIds)
-            if settings.notifyTrackedReplies, tracked, status != .done, status != .cancelled { continue }
+            if notify.trackedReplies, tracked, status != .done, status != .cancelled { continue }
             let reply = messages.contains { $0.id != m.id && !$0.isDraft && $0.date <= m.date }
             let from = m.from?.name ?? m.from?.email ?? "someone"
-            if reply, settings.notifyThreadReplies || settings.notifyAllMail {
+            if reply, notify.threadReplies || notify.allMail {
                 posts.append(("mail:" + m.id, "Reply · \(from)", m.subject, m.snippet, a.threadId))
-            } else if !reply, settings.notifyAllMail {
+            } else if !reply, notify.allMail {
                 posts.append(("mail:" + m.id, "New email · \(from)", m.subject, m.snippet, a.threadId))
             }
         }
         if posts.count > 3 {
-            Notifier.post(title: "\(posts.count) new emails", body: posts.prefix(3).map(\.subject).joined(separator: " · "), sound: true)
+            Notifier.post(from: mail.accountId, title: "\(posts.count) new emails", body: posts.prefix(3).map(\.subject).joined(separator: " · "), sound: true)
             return
         }
         for p in posts {
-            Notifier.post(id: p.id, title: p.title, subtitle: p.subject.isEmpty ? "(no subject)" : p.subject,
+            Notifier.post(from: mail.accountId, id: p.id, title: p.title, subtitle: p.subject.isEmpty ? "(no subject)" : p.subject,
                           body: MessageParser.decodeEntities(p.body), threadId: p.thread, sound: true)
         }
     }
@@ -271,19 +270,19 @@ final class TrackingCenter: ObservableObject {
             let fresh = due.filter(\.isIncoming).count
             let follow = due.count - fresh
             let parts = [fresh > 0 ? "\(fresh) new repl\(fresh == 1 ? "y" : "ies")" : nil, follow > 0 ? "\(follow) need a follow-up" : nil]
-            Notifier.post(title: "Tracked threads", body: parts.compactMap { $0 }.joined(separator: " · "), sound: fresh > 0)
+            Notifier.post(from: mail.accountId, title: "Tracked threads", body: parts.compactMap { $0 }.joined(separator: " · "), sound: fresh > 0)
             return
         }
         for d in due {
             let subject = d.row.subject.isEmpty ? "(no subject)" : d.row.subject
             switch d.kind {
             case .followUp:
-                Notifier.post(id: d.note, title: "No reply yet · needs follow-up", body: subject, threadId: d.row.id)
+                Notifier.post(from: mail.accountId, id: d.note, title: "No reply yet · needs follow-up", body: subject, threadId: d.row.id)
             case .incoming(let from, let summary):
                 // The summary's headline when there is one; else the row's snippet, which is the newest message's
                 // (this reply when it is the newest).
                 let body = !summary.isEmpty ? summary : (d.row.lastFrom == from ? MessageParser.decodeEntities(d.row.snippet) : "")
-                Notifier.post(id: d.note, title: "New reply · \(from)", subtitle: subject, body: body,
+                Notifier.post(from: mail.accountId, id: d.note, title: "New reply · \(from)", subtitle: subject, body: body,
                               threadId: d.row.id, sound: true)
             }
         }
@@ -412,7 +411,7 @@ final class SummaryCenter: ObservableObject {
     }
 
     /// Topic summaries by thread or group id; message summaries by `m:` + message id.
-    @Published private(set) var jobs: [String: Job] = [:]
+    @Published private(set) var jobs: [String: Job] = [:] { didSet { watchJobs() } }
     private var cache: [String: ThreadSummary?] = [:]
     private var messageCache: [String: [String: MessageSummary]] = [:]
     /// "thread:message" pairs already summarized automatically (or tried), so a failure isn't retried forever.
@@ -428,9 +427,20 @@ final class SummaryCenter: ObservableObject {
     init(mail: MailController) {
         self.mail = mail
         mail.sessions.hasJob = { [weak self] id in self?.jobs.values.contains { $0.sessionId == id && $0.phase == .writing } ?? false }
+    }
+
+    /// The jobs are looked after each second, and only while there are any.
+    private func watchJobs() {
+        guard jobs.contains(where: { $0.value.phase == .queued || $0.value.phase == .writing }) else {
+            timer?.invalidate()
+            timer = nil
+            return
+        }
+        guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
         }
+        timer?.tolerance = 0.2
     }
 
     private var store: MailStore? {
@@ -558,9 +568,9 @@ final class SummaryCenter: ObservableObject {
         }
     }
 
-    /// Starts waiting jobs: at most `maxWriting` at once, one per session, oldest request first.
+    /// Starts waiting jobs: at most `maxWriting` at once over all accounts, one per session, oldest request first.
     private func pump() {
-        var writing = jobs.values.filter { $0.phase == .writing }.count
+        var writing = AccountHub.shared.models.reduce(0) { $0 + $1.summaries.writingCount }
         var busyOwners = Set(jobs.values.filter { $0.phase == .writing }.map(\.owner))
         let queued = jobs.filter { $0.value.phase == .queued }.sorted { $0.value.requestedAt < $1.value.requestedAt }
         for (key, job) in queued {
@@ -752,7 +762,8 @@ final class SummaryCenter: ObservableObject {
     }
 
     private func poll() {
-        guard jobs.values.contains(where: { $0.phase == .writing }) else { return }
+        // Queued ones may wait for another account's.
+        guard jobs.values.contains(where: { $0.phase == .writing }) else { pump(); return }
         let sessions = mail.sessions
         let now = Date()
         let checkLive = now.timeIntervalSince(lastLiveCheck) > 3

@@ -22,15 +22,14 @@ struct ImagePreviewSurface: NSViewRepresentable {
 @MainActor
 final class ImagePreviewCanvas: NSView {
     enum Command: Int {
-        case zoomIn, zoomOut, fit, actualPixels, rotateLeft, rotateRight
+        case zoomIn, zoomOut, fitOrReal, rotateLeft, rotateRight
         case panLeft, panRight, panUp, panDown
 
         init?(key: NSEvent) {
             switch key.charactersIgnoringModifiers {
             case "+", "=": self = .zoomIn
             case "-": self = .zoomOut
-            case "0": self = .fit
-            case "1": self = .actualPixels
+            case "0": self = .fitOrReal
             case "[": self = .rotateLeft
             case "]": self = .rotateRight
             case "\u{F702}": self = .panLeft
@@ -65,9 +64,10 @@ final class ImagePreviewCanvas: NSView {
         super.init(frame: .zero)
         // The root clips to the viewport. Never allocate a surface the size of the magnified picture.
         let clip = CALayer()
-        clip.masksToBounds = true
         layer = clip
         wantsLayer = true
+        // Not `masksToBounds`: AppKit sets that from this, and a view doesn't clip unless it is told to.
+        clipsToBounds = true
         imageLayer.bounds.size = pictureSize
         imageLayer.backgroundColor = NSColor(srgbRed: 0xF4/255, green: 0xF1/255, blue: 0xEA/255, alpha: 1).cgColor
         let repScale = picture.recommendedLayerContentsScale(pixelsPerPoint)
@@ -154,14 +154,15 @@ final class ImagePreviewCanvas: NSView {
         case .zoomIn, .zoomOut:
             sizing = .free
             transform(to: scale * (command == .zoomIn ? 1.25 : 0.8), around: middle)
-        case .fit:
+        // It opens fitted: `0` shows its real size, and fits it again from there or from any zoom.
+        case .fitOrReal where sizing == .fit:
+            sizing = .actualPixels
+            transform(to: actualScale, around: middle)
+        case .fitOrReal:
             sizing = .fit
             angle = 0
             offset = .zero
             transform(to: fitScale(at: 0), around: middle)
-        case .actualPixels:
-            sizing = .actualPixels
-            transform(to: actualScale, around: middle)
         case .rotateLeft, .rotateRight:
             let delta: CGFloat = command == .rotateLeft ? .pi / 2 : -.pi / 2
             transform(to: sizing == .fit ? fitScale(at: angle + delta) : scale, by: delta, around: middle)
@@ -185,7 +186,7 @@ final class ImagePreviewCanvas: NSView {
     }
 
     override func smartMagnify(with event: NSEvent) {
-        if sizing != .fit { perform(.fit); return }
+        if sizing != .fit { perform(.fitOrReal); return }
         sizing = .free
         transform(to: max(actualScale, scale * 2), around: convert(event.locationInWindow, from: nil))
     }
@@ -210,8 +211,7 @@ final class ImagePreviewCanvas: NSView {
         }
         add("Zoom In", "+", .zoomIn)
         add("Zoom Out", "-", .zoomOut)
-        add("Fit and Reset", "0", .fit)
-        add("Actual Pixels", "1", .actualPixels)
+        add(sizing == .fit ? "Real Size" : "Fit to the Window", "0", .fitOrReal)
         menu.addItem(.separator())
         add("Rotate Left", "[", .rotateLeft)
         add("Rotate Right", "]", .rotateRight)

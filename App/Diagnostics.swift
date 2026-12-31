@@ -249,7 +249,6 @@ final class Diagnostics: ObservableObject {
     /// Only these settings are written down: none of them can hold an address, a name or mail.
     nonisolated static let settings = ["look", "appearance", "mailShowList", "dimInactiveSide", "trackedByStatus", "replyWindow", "fetchForegroundSeconds",
                                        "fetchBackgroundSeconds", "vimEditing", "wrapWidth", "wrapOnOpen", "joinOnSave", "keepVersions",
-                                       "notifyTrackedReplies", "notifyTrackedAfterSummary", "notifyThreadReplies", "notifyAllMail",
                                        "autoSummary", "autoMessageSummaries", "summaryAgent", "summaryModel", "summaryEffort", "agentLast",
                                        "inlineImages", "SUEnableAutomaticChecks", "SUAutomaticallyUpdate", "SULastCheckTime"]
 

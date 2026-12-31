@@ -81,7 +81,13 @@ enum MailHints {
         if let p = m.deferPicker {
             return p.typing ? MailHintSet(hints: [H("↩", "Defer"), .esc("Stop typing")], right: .cmd) : deferPicker
         }
-        if let c = m.confirm { return c.full ? sendRequest : sendConfirm }
+        if let c = m.confirm {
+            guard c.full else { return sendConfirm }
+            if c.picking != nil { return MailHintSet(hints: [H("j k", "Move"), H("↩", "Send from it"), .esc("Close")]) }
+            var set = sendRequest
+            if c.canChangeAccount, m.hub.senders.count > 1 { set.hints.insert(H("a", "Change account"), at: min(3, set.hints.count)) }
+            return set
+        }
         if m.deleteDraft != nil { return MailHintSet(hints: [H("↩", "Delete"), .esc("Keep it")]) }
         if let v = m.versionsView { return versions(v) }
         if m.draftPicker != nil { return draftList }
@@ -91,18 +97,19 @@ enum MailHints {
         // Setup and paused.
         if m.isPaused { return MailHintSet(hints: [H("↩", "Check again"), H("o", "Open another library"), H("⌘,", "Settings")]) }
         switch mail.accountState {
-        case .signedOut, .failed: return signIn(mail.clientSetup, apiOff: mail.gmailAPIOff)
+        case .signedOut, .failed: return later(m, signIn(mail.clientSetup, apiOff: mail.gmailAPIOff))
+        case .filtersStep where m.nameStep, .ready where m.nameStep: return later(m, MailHintSet(hints: [H("↩", "Continue"), H("h", "Guide")]))
         case .signingIn: return MailHintSet(hints: [H("r", "Open the page again"), H("y", "Copy the link"), H("h", "Guide"), .esc("Cancel")])
         case .storageFailed: return MailHintSet(hints: [H("↩", "Try again"), H("⌘Q", "Quit")])
         case .filtersStep where m.toolsStep && !m.agentStep:
             return MailHintSet(hints: [H("↩", m.tools.done ? "Continue" : "Install"), H("s", "Skip"), H("h", "Guide")])
         case .filtersStep where !m.agentStep:
-            return MailHintSet(hints: [H("↩", "Start the first download"), H("j k", "Move"), H("␣", "Skip download"), H("a", "All on · off"), H("o", "Gmail's filters"), H("h", "Guide")])
+            return later(m, MailHintSet(hints: [H("↩", "Start the first download"), H("j k", "Move"), H("␣", "Skip download"), H("a", "All on · off"), H("o", "Gmail's filters"), H("h", "Guide")]))
         case .unknown: return MailHintSet(hints: [])
         default: break
         }
         if m.agentStep { return agentAccess(m.agentAccess) }
-        if MailSetupFlow.shared.firstDownload { return MailHintSet(hints: [H("↩", "Open the inbox"), H("l", "Open at login"), H("h", "Guide"), .esc("Close")]) }
+        if mail.firstDownload { return MailHintSet(hints: [H("↩", "Open the inbox"), H("l", "Open at login"), H("h", "Guide"), .esc("Close")]) }
 
         // Moments: shown first, over whatever list is under them.
         var moments: [MailHint] = []
@@ -110,12 +117,13 @@ enum MailHints {
         let isThread: Bool = { if case .thread = m.screen { return true }; return false }()
         let isTab: Bool = { if case .tab = m.screen { return true }; return false }()
         // The preview's pretend send (`-mlSending`) is shown as the toast shows it.
-        if let hold = MailComposePreview.shared.hold ?? m.send.hold, !hold.leaving, !isDraft {
+        if let hold = MailComposePreview.shared.hold ?? m.send.hold ?? m.hub.models.first(where: { $0.send.canUndo })?.send.hold,
+           !hold.leaving, !isDraft {
             moments.append(.moment("u", "Undo send · \(max(1, Int(hold.remaining.rounded(.up)))) s"))
         }
         if let u = state.undo, isTab || isThread { moments.append(.moment("u", u.label)) }
-        let stalled = (isTab || isThread) && mail.isStalled && !mail.bannerHidden
-        if stalled { moments += [.moment("⌘R", "Retry now"), .moment("esc", "Hide the banner")] }
+        let stalled = (isTab || isThread) && mail.showsBanner
+        if stalled { moments += [.moment("⌘R", mail.signInEnded ? "Sign in again" : "Retry now"), .moment("esc", "Hide the banner")] }
         if searchRunning { moments.append(.moment(".", "Stop")) }
 
         // Two-key shortcuts and holding ⌘.
@@ -156,7 +164,7 @@ enum MailHints {
             }
             if t.attachment {
                 return MailHintSet(hints: [H("↩", "Open"), H("s", "Save to Downloads"), H("a", "Next attachment"), H("j k", "Messages"),
-                                           H("r", "Reply"), H("e", "Archive"), .esc("Back to the list")])
+                                           H("r", "Reply"), H("e", "Archive"), .esc(m.threadVM.map { m.cameFromGlobal($0.threadId) } == true ? "Back to global search" : "Back to the list")])
             }
             if t.pane {
                 return MailHintSet(hints: [H("⌘J", "Type to the agent"), H("j k", "Messages"), H("r", "Reply"), H("⇧R", "Reply all"),
@@ -164,12 +172,18 @@ enum MailHints {
             }
             return MailHintSet(hints: [H("j k", "Messages"), H("r", "Reply"), H("⇧R", "Reply all"), H("⇧F", "Forward"), H("e", "Archive"),
                                        H("⌘J", "Agent"), H("o", "Open · close"), H("t", "Status"), H("d", "Defer"), H("L", "Track"),
-                                       H("v", "Whole message"), H("⇧S", "Summarize"), .esc("Back to the list")])
+                                       H("v", "Whole message"), H("⇧S", "Summarize"), .esc(m.threadVM.map { m.cameFromGlobal($0.threadId) } == true ? "Back to global search" : "Back to the list")])
         case .tab(7):
             if inText { return MailHintSet(hints: [H("↩", "Send to the agent"), .esc("Leave the field")], right: .cmd) }
             return MailHintSet(hints: [H("j k", "Move"), H("↩", "Open its thread"), H("t", "Type in the terminal"),
                                        H("i", "Message the agent"), H("d", "Open its draft"), H("n", "New session"), H("s", "Stop"),
                                        H("x", "Delete")])
+        case .tab(8) where m.hub.globalOpen:
+            if inText {
+                return MailHintSet(hints: [H("↩", "Search this Mac"), H("⇧↩", "Ask Gmail, every account"), .esc("Leave the field")], right: .cmd)
+            }
+            return MailHintSet(hints: [H("j k", "Move"), H("↩", "Open in its account"), H("x", "Select"), H("v", "One account"), H("/", "Edit search"),
+                                       H("[ ]", "Older · newer search"), H("⇧X", "Close global search"), .esc("Back")])
         case .tab(8):
             if inText {
                 return MailHintSet(hints: [H("↩", "Search this Mac"), H("⇧↩", "Search all of Gmail"), .esc("Put the last search back")], right: .cmd)
@@ -208,6 +222,7 @@ enum MailHints {
                 hints = [H("j k", "Move"), H("↩", "Open"), H("e", "Archive"), H("r", "Reply"), H("c", "New email"), H("x", "Select"),
                          H("/", "Search"), H("L", "Track"), H("t", "Status"), H("d", "Defer"), H("⇧S", "Summarize")]
             }
+            if m.hub.several { hints += [H("⌘⇧F", "Global search"), H("⌘1–\(min(9, m.hub.models.count))", "Account")] }
             if n == 6, !mail.searchActive, mail.filters.set.gmailQuery != nil {
                 if let id = mail.selectedId, mail.filteredRow(id) != nil {
                     hints = [H("j k", "Move"), H("↩", "Download"), H("L", "Download and track"), H("E", "Gmail filter for the sender")]
@@ -226,7 +241,7 @@ enum MailHints {
 
     private static let lookPicker = MailHintSet(hints: [H("m", "Mail look"), H("t", "Terminal look"), H("l", "Light"), H("d", "Dark"),
                                                         H("a", "Automatic"), H("↩", "Continue")])
-    private static let imagePreview = MailHintSet(hints: [H("+ -", "Zoom"), H("0", "Fit"), H("1", "Actual size"), H("[ ]", "Rotate"),
+    private static let imagePreview = MailHintSet(hints: [H("+ -", "Zoom"), H("0", "Real size · fit"), H("[ ]", "Rotate"),
                                                           H("← →", "Pan"), H("s", "Save"), .esc("Close")])
     private static let agentPicker = MailHintSet(hints: [H("j k", "Move"), H("h l", "Column"), H("1", "Claude Code"), H("2", "Codex"),
                                                          H("3", "Antigravity"), H("↩", "Start"), .esc("Cancel")])
@@ -258,6 +273,14 @@ enum MailHints {
         if choices.count > 2 { hints.append(H("1–\(min(choices.count, 9))", "Pick a choice")) }
         hints.append(.esc("Don't allow"))
         return MailHintSet(hints: hints)
+    }
+
+    /// The setup of a further account can wait.
+    private static func later(_ m: AppModel, _ set: MailHintSet) -> MailHintSet {
+        guard m.isAdding, let back = m.hub.before(m), let n = m.hub.models.firstIndex(where: { $0 === back }) else { return set }
+        var set = set
+        set.hints += (n < 9 ? [H("⌘\(n + 1)", back.accountTitle)] : []) + [.esc("Finish later")]
+        return set
     }
 
     private static func signIn(_ setup: GoogleClientSetup, apiOff: Bool) -> MailHintSet {
@@ -450,14 +473,19 @@ final class MailHintState: ObservableObject {
 /// the thread or the results reads them again, and the row below changes only when its hints do.
 struct MailHintBar: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var hub: AccountHub
     @ObservedObject private var state = MailHintState.shared
     @ObservedObject private var flow = MailSetupFlow.shared
     @ObservedObject private var preview = MailComposePreview.shared
 
     var body: some View {
         Group {
-            if case .thread = model.screen, let vm = model.threadVM {
+            if let m = hub.asking {
+                MailHintRow(set: MailHints.make(m, state: state))
+            } else if case .thread = model.screen, let vm = model.threadVM {
                 MailHintThreadReader(vm: vm)
+            } else if case .tab(8) = model.screen, hub.globalOpen {
+                MailHintGlobalReader(search: hub.global)
             } else if case .tab(8) = model.screen {
                 MailHintSearchReader(search: model.mail.gmailSearch)
             } else if case .tab(6) = model.screen, model.mail.filtered.on {
@@ -482,6 +510,16 @@ private struct MailHintThreadReader: View {
         let flags = MailHintThreadFlags(full: vm.full, attachment: vm.attachment != nil,
                                         pane: vm.showPane && model.mail.sessions.session(for: vm.threadId) != nil)
         MailHintRow(set: MailHints.make(model, state: state, thread: flags))
+    }
+}
+
+private struct MailHintGlobalReader: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var state = MailHintState.shared
+    @ObservedObject var search: GlobalSearch
+
+    var body: some View {
+        MailHintRow(set: MailHints.make(model, state: state, searchRunning: search.current?.running == true))
     }
 }
 

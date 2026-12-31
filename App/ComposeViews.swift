@@ -90,7 +90,7 @@ struct ComposeView: View {
 
     private var fields: some View {
         VStack(alignment: .leading, spacing: 2) {
-            fixedRow("FROM", mail.account?.email ?? compose.record.from)
+            fixedRow("FROM", (model.hub.several ? "\(model.accountTitle) · " : "") + (mail.account?.email ?? compose.record.from))
             fieldRow("TO", .to, $compose.to, "name@example.com, …")
             fieldRow("CC", .cc, $compose.cc, "")
                 .overlay(alignment: .trailing) {
@@ -211,6 +211,7 @@ struct ComposeView: View {
 /// (`mossmail send`): the whole email to read first (`SendReview`). `↩` starts the 10 s hold either way.
 struct SendConfirmOverlay: View {
     let confirm: AppModel.SendConfirm
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
         ZStack {
@@ -235,6 +236,14 @@ struct SendConfirmOverlay: View {
             }
             VStack(alignment: .leading, spacing: 5) {
                 Text(r.subject.isEmpty ? "(no subject)" : r.subject).font(Theme.mono(14, .medium)).foregroundStyle(Theme.bright).lineLimit(1)
+                if model.hub.several {
+                    HStack(spacing: 8) {
+                        Text("from").foregroundStyle(Theme.faint)
+                        Text(model.accountTitle).fontWeight(.semibold).foregroundStyle(model.hub.color(of: model).terminal)
+                        Text(model.mail.account?.email ?? "").foregroundStyle(Theme.dim).lineLimit(1)
+                    }
+                    .font(Theme.mono(13))
+                }
                 HStack(spacing: 8) {
                     Text("to").foregroundStyle(Theme.faint)
                     Text(names).foregroundStyle(Theme.text).lineLimit(1)
@@ -274,6 +283,7 @@ struct SendReview: View {
         let r = confirm.record
         let s = MarkdownLite.summary(confirm.body)
         VStack(alignment: .leading, spacing: 0) {
+            if model.hub.several { TerminalSendBand(confirm: confirm) }
             // Who asks.
             HStack(spacing: 12) {
                 Text("SEND REQUEST").font(Theme.mono(16, .semibold)).foregroundStyle(Theme.amber).kerning(1.2)
@@ -286,7 +296,7 @@ struct SendReview: View {
             Rectangle().fill(Theme.border).frame(height: 1)
             // The envelope.
             VStack(alignment: .leading, spacing: 7) {
-                header("FROM", mail.account.map { a in a.displayName.map { "\($0) <\(a.email)>" } ?? a.email } ?? r.from)
+                if !model.hub.several { header("FROM", mail.account.map { a in a.displayName.map { "\($0) <\(a.email)>" } ?? a.email } ?? r.from) }
                 header("TO", r.toAddresses.map(full).joined(separator: ", "), strong: true)
                 if !r.cc.isEmpty { header("CC", r.ccAddresses.map(full).joined(separator: ", ")) }
                 if !r.bcc.isEmpty { header("BCC", r.bccAddresses.map(full).joined(separator: ", ")) }
@@ -376,7 +386,7 @@ struct SendReview: View {
 
     private var buttons: some View {
             HStack(spacing: 12) {
-                HStack(spacing: 8) { KeyCap("↩"); Text("send").font(Theme.mono(14, .semibold)) }
+                HStack(spacing: 8) { KeyCap("↩"); Text(model.hub.several ? "send from \(model.accountTitle)" : "send").font(Theme.mono(14, .semibold)).lineLimit(1) }
                     .foregroundStyle(Theme.background).padding(.horizontal, 16).padding(.vertical, 7).background(Theme.amber)
                 HStack(spacing: 8) { KeyCap("e"); Text("edit the draft").font(Theme.mono(14)) }
                     .foregroundStyle(Theme.text).padding(.horizontal, 12).padding(.vertical, 6)
@@ -478,15 +488,22 @@ struct SendReview: View {
 }
 
 /// The SENDING bar under the tabs during the 10 s hold, then the sent stamp (screens SendCountdown, Sent).
+struct SendingBars: View {
+    @EnvironmentObject private var hub: AccountHub
+    // An email goes out from its account, whichever is on screen.
+    var body: some View { ForEach(hub.models) { m in SendingBar(send: m.send, account: hub.several ? m.accountTitle : nil) } }
+}
+
 struct SendingBar: View {
     @ObservedObject var send: SendController
+    let account: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if let h = send.hold {
             ZStack(alignment: .bottomLeading) {
                 HStack(spacing: 14) {
-                    Text("SENDING").font(Theme.mono(12, .semibold)).foregroundStyle(Theme.background)
+                    Text(account.map { "SENDING FROM \($0.uppercased())" } ?? "SENDING").font(Theme.mono(12, .semibold)).foregroundStyle(Theme.background)
                         .padding(.horizontal, 8).padding(.vertical, 1).background(Theme.amber)
                     Text("‘\(h.subject)’").font(Theme.mono(13.5, .medium)).foregroundStyle(Theme.bright).lineLimit(1)
                     if h.track == true { MossTag(on: true, small: true) }

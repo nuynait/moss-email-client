@@ -157,7 +157,7 @@ struct MailComposePane: View {
                 .onGeometryChange(for: Bool.self) { $0.size.width < 780 } action: { narrow = $0 }
             banner
             Group {
-                if compose.record.kind == .new { fromRow }
+                if compose.record.kind == .new || model.hub.several { fromRow }
                 MailRecipientRow(label: "To", field: .to, text: $compose.to, compose: compose, focus: $focus) {
                     HStack(spacing: 2) {
                         if !showCc {
@@ -304,8 +304,8 @@ struct MailComposePane: View {
 
     private var fromRow: some View {
         MailFieldRow(label: "From") {
-            Text(mail.account.map { a in a.displayName.map { "\($0) <\(a.email)>" } ?? a.email } ?? compose.record.from)
-                .font(MS.body).foregroundStyle(MS.ink3).lineLimit(1)
+            if model.hub.several { MailFromAccount() } else { Text(mail.account.map { a in a.displayName.map { "\($0) <\(a.email)>" } ?? a.email } ?? compose.record.from)
+                .font(MS.body).foregroundStyle(MS.ink3).lineLimit(1) }
             Spacer(minLength: 0)
         }
     }

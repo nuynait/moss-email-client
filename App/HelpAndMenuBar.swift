@@ -7,20 +7,34 @@ import SwiftUI
 /// like its own icons. A state colours only the flap and the count (yellow new responses, orange replies owed, red
 /// with a dot while the data folder is missing or fetching has stalled); the rest keeps the menu bar's ink.
 struct MenuBarLabel: View {
-    @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var folder: DataFolderMonitor
-    @EnvironmentObject private var mail: MailController
+    /// The one on screen and, through `others`, every other account.
+    @ObservedObject var hub: AccountHub
 
     var body: some View {
-        let fresh = model.tracking.newResponses.count
-        let owed = model.tracking.repliesOwed.count
-        let alert: MenuBarLabel.Alert = fresh > 0 ? .newResponse(fresh) : (owed > 0 ? .replyOwed(owed) : .none)
-        let (ready, shown) = Self.testState ?? (folder.state.isReady && !mail.isStalled, alert)
-        Image(nsImage: Self.icon(ready: ready, alert: shown))
+        if let m = hub.current { MenuBarCount(hub: hub, model: m, folder: hub.folder, mail: m.mail) }
     }
+}
+
+private struct MenuBarCount: View {
+    @ObservedObject var hub: AccountHub
+    @ObservedObject var model: AppModel
+    @ObservedObject var folder: DataFolderMonitor
+    @ObservedObject var mail: MailController
+
+    var body: some View {
+        let fresh = hub.models.reduce(0) { $0 + $1.tracking.newResponses.count }
+        let owed = hub.models.reduce(0) { $0 + $1.tracking.repliesOwed.count }
+        let stalled = hub.models.contains { $0.mail.isStalled }
+        let alert: MenuBarLabel.Alert = fresh > 0 ? .newResponse(fresh) : (owed > 0 ? .replyOwed(owed) : .none)
+        let (ready, shown) = MenuBarLabel.testState ?? (folder.state.isReady && !stalled, alert)
+        Image(nsImage: MenuBarLabel.icon(ready: ready, alert: shown))
+    }
+}
+
+extension MenuBarLabel {
 
     /// Tests: -menuBarTestAlert clear | new3 | owed12 | problem shows that state in the menu bar (see -menuBarDump).
-    private static let testState: (Bool, Alert)? = {
+    fileprivate static let testState: (Bool, Alert)? = {
         switch UserDefaults.standard.string(forKey: "menuBarTestAlert") {
         case "clear": (true, .none)
         case "new3": (true, .newResponse(3))
@@ -206,6 +220,15 @@ private struct TopicCounts: View {
 }
 
 struct MenuBarView: View {
+    @ObservedObject var hub: AccountHub
+
+    var body: some View {
+        if let m = hub.current { MenuBarPanel().accountEnvironment(m, hub) }
+    }
+}
+
+private struct MenuBarPanel: View {
+    @EnvironmentObject private var hub: AccountHub
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var folder: DataFolderMonitor
     @EnvironmentObject private var mail: MailController
@@ -239,7 +262,16 @@ struct MenuBarView: View {
                     FetchStatus()
                 }
                 .font(Theme.mono(12)).padding(.horizontal, 14).padding(.vertical, 9)
-                TrackedCounts(tracking: model.tracking) { id in model.showMainWindow(); model.openThread(id) }
+                if hub.several {
+                    ForEach(hub.models.filter { $0.attention > 0 }, id: \.accountId) { m in
+                        Rectangle().fill(Theme.border).frame(height: 1)
+                        Text((m.mail.account?.title ?? "").uppercased()).font(Theme.mono(11.5, .semibold))
+                            .foregroundStyle(hub.color(of: m).terminal).padding(.horizontal, 14).padding(.top, 9)
+                        TrackedUrgent(tracking: m.tracking) { id in hub.openMainWindow?(); hub.show(m) { m.openThread(id) } }
+                    }
+                } else {
+                    TrackedCounts(tracking: model.tracking) { id in model.showMainWindow(); model.openThread(id) }
+                }
             }
             Rectangle().fill(Theme.border).frame(height: 1)
             VStack(spacing: 0) {
@@ -299,7 +331,6 @@ struct TrackedCounts: View {
     }
 
     var body: some View {
-        let urgent = tracking.newResponses.map { ($0, TrackStatus.newResponse) } + tracking.repliesOwed.map { ($0, TrackStatus.replyOwed) }
         VStack(alignment: .leading, spacing: 0) {
             Rectangle().fill(Theme.border).frame(height: 1)
             VStack(alignment: .leading, spacing: 5) {
@@ -307,8 +338,21 @@ struct TrackedCounts: View {
                 section("FINISHED", finished).padding(.top, 6)
             }
             .font(Theme.mono(12)).padding(.horizontal, 14).padding(.vertical, 9)
-            if !urgent.isEmpty {
+            if !tracking.newResponses.isEmpty || !tracking.repliesOwed.isEmpty {
                 Rectangle().fill(Theme.border).frame(height: 1)
+                TrackedUrgent(tracking: tracking, open: open)
+            }
+        }
+    }
+}
+
+/// The threads that need the person: new responses, then replies owed.
+struct TrackedUrgent: View {
+    @ObservedObject var tracking: TrackingCenter
+    let open: (String) -> Void
+
+    var body: some View {
+        let urgent = tracking.newResponses.map { ($0, TrackStatus.newResponse) } + tracking.repliesOwed.map { ($0, TrackStatus.replyOwed) }
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(urgent.prefix(8), id: \.0.id) { row, s in
                         HStack(spacing: 8) {
@@ -323,7 +367,5 @@ struct TrackedCounts: View {
                     }
                 }
                 .font(Theme.mono(12)).padding(.horizontal, 14).padding(.vertical, 9)
-            }
-        }
     }
 }

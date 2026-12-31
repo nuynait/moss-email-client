@@ -247,6 +247,10 @@ final class MailPalette: ObservableObject {
                 key("Search this Mac", "magnifyingglass", "/", .mail, "find filter")
                 act("searchGmail", "Search all of Gmail", "globe", key: "8", .mail, "find online server") { [weak m] in m?.goTab(8) }
                 key("Undo", "arrow.uturn.backward", "u", .mail, "back revert")
+                if m.hub.several {
+                    act("global", "Search all accounts", "globe", key: "⌘⇧F", .mail, "global find every account") { [weak m] in m?.hub.openGlobalSearch() }
+                    if m.hub.globalOpen { act("closeGlobal", "Close the global search", "xmark.circle", .mail, "end all accounts") { [weak m] in m?.hub.global.close() } }
+                }
                 act("fetch", "Fetch mail now", "arrow.clockwise", key: "⌘R", .mail, "refresh sync update") { [weak m] in
                     m?.mail.retryNow(); m?.mail.notice = "fetching now"
                 }
@@ -257,6 +261,19 @@ final class MailPalette: ObservableObject {
             default: break
             }
         }
+        if m.hub.several {
+            for (i, a) in m.hub.models.enumerated() where a !== m {
+                act("account:\(i)", "Go to the account \(a.accountTitle)", "person.crop.circle", key: i < 9 ? "⌘\(i + 1)" : nil, .go, "switch \(a.mail.account?.email ?? "")") { [weak m, weak a] in
+                    if let m, let a { m.hub.show(a) }
+                }
+            }
+        }
+        if let f = m.hub.update.notes.first {
+            act("noteAgain", "Try the library update again", "arrow.clockwise", .app, "failed part migration") { [weak m] in m?.hub.update.tryNoteAgain() }
+            if f.agentCanHelp { act("noteAgent", "Ask an agent to fix the library update…", "sparkle", .app, "repair failed migration") { [weak m] in m?.hub.update.askAgentAboutNote() } }
+            act("noteClose", "Close the note about the library update", "xmark.circle", .app, "hide") { [weak m] in m?.hub.update.closeNote() }
+        }
+        act("addAccount", "Add account…", "plus.circle", .app, "another gmail workspace sign in") { [weak m] in m?.hub.add() }
         act("settings", "Settings…", "gearshape", key: "⌘,", .app, "preferences options account") { [weak m] in m?.openSettings() }
         act("help", "Keyboard shortcuts", "keyboard", key: "?", .app, "help keys") { [weak m] in m?.openHelp() }
         act("diagnostics", "Export diagnostics…", "stethoscope", .app, "logs log zip bug crash problem environment version support") { [weak m] in m?.openDiagnostics() }

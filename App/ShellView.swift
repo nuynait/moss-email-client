@@ -12,8 +12,11 @@ struct ShellView: View {
             TopBar()
                 // Vim on a draft: nothing else takes clicks until it closes.
                 .allowsHitTesting(!model.vimEditing).opacity(model.vimEditing ? 0.4 : 1)
-            SendingBar(send: model.send)
-            if folder.state.isReady && mail.accountState == .ready && mail.isStalled && !mail.bannerHidden { StalledBanner() }
+                // A bar under it reaches up into the title bar area with its background.
+                .zIndex(1)
+            SendingBars()
+            if folder.state.isReady && mail.accountState == .ready && mail.showsBanner { StalledBanner() }
+            TerminalUpdateNote(update: model.hub.update)
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if let q = model.question { QuestionBar(question: q) }
@@ -44,9 +47,12 @@ struct ShellView: View {
         .overlay { if let p = model.statusPicker { StatusPickerOverlay(picker: p) } }
         .overlay { if let p = model.deferPicker { DeferPickerOverlay(picker: p) } }
         .overlay { if let p = model.agentPicker { AgentPickerOverlay(picker: p) } }
+        .overlay { TerminalAccountMenuLayer() }
         .overlay { if let ask = model.signOutAsk { SignOutOverlay(ask: ask) } }
+        .overlay { RemovedMailLayer() }
         .onChange(of: folder.state.isReady) { _, ready in if !ready { model.imagePreview = nil } }
         .overlay { if let a = model.agentAccess.approval { ApprovalOverlay(request: a, waiting: model.agentAccess.waitingCount) } }
+        .overlay { TerminalAskingLayer() }
         .ignoresSafeArea()
     }
 
@@ -62,6 +68,7 @@ struct ShellView: View {
             case .signedOut, .failed: LoginView(setup: mail.clientSetup, sessions: mail.sessions)
             case .storageFailed(let why, let inaccessible): StorageFailedView(why: why, inaccessible: inaccessible, path: folder.path)
             case .signingIn: SignInView()
+            case .filtersStep where model.nameStep, .ready where model.nameStep: if let f = model.nameForm { TerminalNameStep(form: f) }
             case .filtersStep where model.agentStep, .ready where model.agentStep:
                 AgentAccessStepView(access: model.agentAccess, sessions: mail.sessions)
             case .filtersStep where model.toolsStep: AgentToolsStepView(tools: model.tools)
@@ -88,6 +95,7 @@ struct ShellView: View {
             case 5: MailListView(title: "SENT")
             case 6: MailListView(title: "ALL MAIL")
             case 4: DraftsView()
+            case 8 where model.hub.globalOpen: TerminalGlobalPage(search: model.hub.global)
             case 8: SearchResultsView(search: mail.gmailSearch)
             default: TerminalSessionsView(sessions: mail.sessions, summaries: model.summaries)
             }
@@ -137,11 +145,15 @@ struct TopBar: View {
 
     var body: some View {
         HStack(spacing: 4) {
+            TerminalAccountSwitcher()
             HStack(spacing: 4) {
                 ForEach(Array(AppModel.tabNames.enumerated()), id: \.offset) { i, name in
                     let selected = model.currentTab == i + 1 && !isSettings
                     let count = tabCount(i + 1)
-                    Text("\(i + 1):\(name)" + (count.map { " \($0)" } ?? ""))
+                    Group {
+                        if i == 7, model.hub.globalOpen { TerminalGlobalTab(search: model.hub.global, on: selected) }
+                        else { Text("\(i + 1):\(name)" + (count.map { " \($0)" } ?? "")) }
+                    }
                         .font(Theme.mono(13, selected ? .semibold : .regular))
                         .foregroundStyle(selected ? Theme.background : Theme.dim)
                         .padding(.horizontal, 10).padding(.vertical, 3)
@@ -216,7 +228,9 @@ struct FetchStatus: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
             HStack(spacing: 6) {
-                if mail.isStalled, let since = mail.stalledSince {
+                if mail.signInEnded {
+                    Text("signed out by Google").foregroundStyle(Theme.red)
+                } else if mail.isStalled, let since = mail.stalledSince {
                     Text("not fetching \(max(1, Int(ctx.date.timeIntervalSince(since) / 60)))m").foregroundStyle(Theme.red)
                     if let last = mail.lastFetchAt { Text("· last ok \(Format.clock(last))").foregroundStyle(Theme.dim) }
                 } else if let until = mail.budget.pausedUntil, until > ctx.date {
@@ -280,13 +294,36 @@ struct HintRow: Layout {
     }
 }
 
+/// The keys of an agent's request or of Google's question, of the account on screen or of another one.
+struct AskingHints: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        if let a = model.agentAccess.approval {
+            if a.approval.choices.contains(where: { $0.id == "ALLOW_ONCE" }) { KeyHint("↩", label: "allow once") }
+            if a.approval.choices.contains(where: { $0.id == "ALLOW_TOOL_ALWAYS" }) { KeyHint("a", label: "always allow this tool") }
+            KeyHint("esc", label: "don't allow")
+        } else if model.confirm?.picking != nil {
+            KeyHint("j", "k", label: "move"); KeyHint("↩", label: "send from it"); KeyHint("esc", label: "close")
+        } else if let c = model.confirm {
+            KeyHint("↩", label: "send"); KeyHint("e", label: "edit"); KeyHint("esc", label: "don't send")
+            KeyHint("h", label: model.reviewAsSent ? "show text" : "show as sent"); KeyHint("s", label: "swap signature")
+            if c.canChangeAccount, model.hub.senders.count > 1 { KeyHint("a", label: "change account") }
+            KeyHint("y", label: "versions")
+            KeyHint("⇧L", label: c.track ? "don't track" : "track")
+        }
+    }
+}
+
 struct BottomBar: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var hub: AccountHub
     @EnvironmentObject private var mail: MailController
 
     var body: some View {
         HStack(spacing: 14) {
-            ModeBadge(mode: model.mode.0, color: model.mode.1)
+            let mode = (hub.asking ?? model).mode
+            ModeBadge(mode: mode.0, color: mode.1)
             HintRow(spacing: 14) { hints }.clipped()
             Spacer(minLength: 0)
             Text("sessions").font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
@@ -308,10 +345,12 @@ struct BottomBar: View {
     }
 
     @ViewBuilder private var hints: some View {
-        if let a = model.agentAccess.approval {
-            if a.approval.choices.contains(where: { $0.id == "ALLOW_ONCE" }) { KeyHint("↩", label: "allow once") }
-            if a.approval.choices.contains(where: { $0.id == "ALLOW_TOOL_ALWAYS" }) { KeyHint("a", label: "always allow this tool") }
-            KeyHint("esc", label: "don't allow")
+        if let m = hub.asking { AskingHints(model: m) } else { own }
+    }
+
+    @ViewBuilder private var own: some View {
+        if model.agentAccess.approval != nil {
+            AskingHints(model: model)
         } else if model.showHelp {
             HelpHints(help: model.help)
         } else if model.paletteOpen {
@@ -325,11 +364,8 @@ struct BottomBar: View {
             KeyHint("s", label: access.signedIn ? "done" : "skip")
         } else if model.versionsView != nil || model.draftPicker != nil {
             Text("drafts · versions").font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
-        } else if let c = model.confirm, c.full {
-            KeyHint("↩", label: "send"); KeyHint("e", label: "edit"); KeyHint("esc", label: "don't send")
-            KeyHint("h", label: model.reviewAsSent ? "show text" : "show as sent"); KeyHint("s", label: "swap signature")
-            KeyHint("y", label: "versions")
-            KeyHint("⇧L", label: c.track ? "don't track" : "track")
+        } else if model.confirm?.full == true {
+            AskingHints(model: model)
         } else if let c = model.confirm {
             KeyHint("↩", label: "send"); KeyHint("esc", label: "back to draft")
             KeyHint("⇧L", label: c.track ? "don't track" : "track")
@@ -344,7 +380,11 @@ struct BottomBar: View {
             case .diagnostics:
                 KeyHint("e", label: "export"); KeyHint("r", label: "report a problem"); KeyHint("o", label: "show the logs")
             case .account:
-                if mail.account != nil { KeyHint("x", label: "sign out") } else { KeyHint("↩", label: "sign in") }
+                if mail.account != nil { KeyHint("n", "d", label: "name · description"); KeyHint("c", label: "color"); KeyHint("x", label: "remove account") } else { KeyHint("↩", label: "sign in") }
+            case .accounts:
+                KeyHint("↩", label: "go to it"); KeyHint("a", label: "add"); KeyHint("x", label: "remove")
+            case .agentAccess:
+                KeyHint("g", label: "set up"); if model.agentAccess.signedIn { KeyHint("t", label: "test") }
             case .signatures:
                 if model.signatureEditing == .name {
                     KeyHint("↩", label: "to the text"); KeyHint("esc", label: "done")
@@ -370,6 +410,7 @@ struct BottomBar: View {
                 LoginHints(setup: mail.clientSetup, sessions: mail.sessions)
             case .storageFailed: KeyHint("↩", label: "try again"); KeyHint("⌘Q", label: "quit")
             case .signingIn: KeyHint("r", label: "reopen browser"); KeyHint("y", label: "copy link"); KeyHint("esc", label: "cancel")
+            case .filtersStep where model.nameStep, .ready where model.nameStep: KeyHint("↩", label: "continue"); KeyHint("tab", label: "next field"); KeyHint("h", label: "guide")
             case .filtersStep where model.toolsStep: KeyHint("↩", label: model.tools.done ? "continue" : "install"); KeyHint("s", label: "skip"); KeyHint("h", label: "guide")
             case .filtersStep: KeyHint("↩", label: "start the first download"); KeyHint("j", "k", label: "filter"); KeyHint("space", label: "skip download"); KeyHint("o", label: "Gmail's filters")
             case .unknown: EmptyView()
@@ -382,8 +423,8 @@ struct BottomBar: View {
     private var isSettings: Bool { if case .settings = model.screen { return true }; return false }
 
     @ViewBuilder private var readyHints: some View {
-        if mail.isStalled && !mail.bannerHidden {
-            KeyHint("⌘R", label: "retry now"); KeyHint("esc", label: "hide banner")
+        if mail.showsBanner {
+            KeyHint("⌘R", label: mail.signInEnded ? "sign in again" : "retry now"); KeyHint("esc", label: "hide banner")
         }
         if model.send.canUndo, !isDraft {
             KeyHint("u", label: "undo send → draft"); KeyHint("⌘⇧↩", label: "send now")
@@ -411,6 +452,9 @@ struct BottomBar: View {
             KeyHint("j", "k", label: "message"); KeyHint("o", label: "open · close"); KeyHint("m", label: "images")
             KeyHint("e", label: "archive"); KeyHint("L", label: "track"); KeyHint("t", label: "status")
             KeyHint("d", label: "defer"); KeyHint("⇧S", label: "summarize message"); KeyHint("esc", label: "back")
+        case .tab(8) where model.hub.globalOpen:
+            KeyHint("/", label: "edit search"); KeyHint("j", "k", label: "move"); KeyHint("↩", label: "open in its account"); KeyHint("v", label: "one account")
+            KeyHint("x", label: "select"); KeyHint("D", label: "download"); KeyHint("X", label: "close global search"); KeyHint("esc", label: "back")
         case .tab(8):
             KeyHint("/", label: "edit search"); KeyHint(".", label: "stop")
             KeyHint("j", "k", label: "move"); KeyHint("↩", label: "open / download"); KeyHint("x", label: "select")

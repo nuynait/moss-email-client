@@ -132,10 +132,10 @@ final class GmailSearchController: ObservableObject {
             do {
                 if main {
                     let kept = set.gmailExclusions
-                    try await list(kept.isEmpty ? q : "(\(q)) \(kept)", filtered: false, in: searchId, api: api)
+                    try await list(kept.isEmpty ? q : "(\(q)) \(kept)", filtered: false, api: api) { add($0, to: searchId) }
                 }
                 if showsFiltered, let filter = set.gmailQuery, !Task.isCancelled {
-                    try await list("(\(q)) \(filter)", filtered: true, in: searchId, api: api)
+                    try await list("(\(q)) \(filter)", filtered: true, api: api) { add($0, to: searchId) }
                     update(searchId) { $0.includesFiltered = true }
                 }
                 guard !Task.isCancelled else { return }
@@ -154,7 +154,7 @@ final class GmailSearchController: ObservableObject {
     }
 
     /// Asks Gmail one question and adds each thread it finds, newest first among those of its kind.
-    private func list(_ query: String, filtered: Bool, in searchId: UUID, api: GmailAPI) async throws {
+    private func list(_ query: String, filtered: Bool, api: GmailAPI, add: (Result) -> Void) async throws {
         let list = try await api.listThreads(query: query, labelIds: [], pageToken: nil, maxResults: 30, priority: .user)
         for ref in list.threads ?? [] {
             guard !Task.isCancelled else { return }
@@ -181,14 +181,52 @@ final class GmailSearchController: ObservableObject {
             }
             r.filtered = filtered && r.state != .onThisMac
             guard !Task.isCancelled else { return }
-            update(searchId) { s in
-                guard !s.results.contains(where: { $0.id == r.id }) else { return }
-                // The filtered ones go between the listed ones by date; the main results keep Gmail's order.
-                let at = filtered ? s.results.firstIndex { $0.date < r.date } ?? s.results.count : s.results.count
-                s.results.insert(r, at: at)
-            }
+            add(r)
         }
     }
+
+    private func add(_ r: Result, to searchId: UUID) {
+        update(searchId) { s in
+            guard !s.results.contains(where: { $0.id == r.id }) else { return }
+            // The filtered ones go between the listed ones by date; the main results keep Gmail's order.
+            let at = r.filtered ? s.results.firstIndex { $0.date < r.date } ?? s.results.count : s.results.count
+            s.results.insert(r, at: at)
+        }
+    }
+
+    /// The same question for the global search, which keeps its own results.
+    func find(_ q: String, filteredToo: Bool, add: (Result) -> Void) async throws {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "testGmail") { await testFind(q, add); return }
+        #endif
+        guard let api else { throw MailController.AgentOpError("this account isn't signed in") }
+        let set = engine?.filters.load() ?? MailFilterSet(), kept = set.gmailExclusions
+        try await list(kept.isEmpty ? q : "(\(q)) \(kept)", filtered: false, api: api, add: add)
+        if filteredToo, let filter = set.gmailQuery, !Task.isCancelled { try await list("(\(q)) \(filter)", filtered: true, api: api, add: add) }
+    }
+
+    /// Downloads one whole thread and says how it went.
+    func fetch(_ id: String) async -> ResultState {
+        guard let engine else { return .failed("this account isn't signed in") }
+        do { return try await engine.download(id, origin: .search, priority: .user) > 0 ? .downloaded : .notFound } catch {
+            AppLog.error("fetch", "thread \(id) not downloaded: \(error)")
+            return .failed("\(error)")
+        }
+    }
+
+    #if DEBUG
+    /// `-testGmail YES`: Gmail's answer made from the mail here, every second thread as if it were only in Gmail.
+    private func testFind(_ q: String, _ add: (Result) -> Void) async {
+        for (i, r) in ((try? index?.search(account: accountId, query: q, labelIds: [:])) ?? []).enumerated() {
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
+            var x = Result(stored: r)
+            if i % 2 == 1 { x.state = .notDownloaded }
+            add(x)
+        }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+    }
+    #endif
 
     /// `.` (or a new search): ends the running search now; what it found so far stays listed.
     func stop(_ reason: StopReason = .byUser) {
@@ -250,19 +288,11 @@ final class GmailSearchController: ObservableObject {
     /// Downloads whole threads (`↩` on one not downloaded, `D` for the selected ones). They stay out of the main
     /// list (origin `search`) and are not tracked unless `L`.
     func download(_ ids: [String], then open: ((String) -> Void)? = nil) {
-        guard let engine else { return }
+        guard engine != nil else { return }
         for id in ids {
             guard let r = current?.results.first(where: { $0.id == id }), r.state == .notDownloaded || r.state.isFailure else { continue }
             setState(id, .downloading)
-            Task {
-                do {
-                    let n = try await engine.download(id, origin: .search, priority: .user)
-                    setState(id, n > 0 ? .downloaded : .notFound)
-                } catch {
-                    setState(id, .failed("\(error)"))
-                    AppLog.error("fetch", "thread \(id) not downloaded: \(error)")
-                }
-            }
+            Task { setState(id, await fetch(id)) }
         }
         marked = []
         _ = open

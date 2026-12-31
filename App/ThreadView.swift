@@ -222,7 +222,7 @@ struct ThreadView: View {
         let tracked = t.map { mail.isTracked(labels: $0.labelIds) } ?? false
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 14) {
-                KeyHint("esc", label: AppModel.tabNames[vm.returnTab - 1])
+                KeyHint("esc", label: model.cameFromGlobal(vm.threadId) ? "global search" : AppModel.tabNames[vm.returnTab - 1])
                 Text("│").foregroundStyle(Theme.separator)
                 Text(t?.subject.isEmpty == false ? t!.subject : "(no subject)")
                     .font(Theme.mono(16, .semibold)).foregroundStyle(Theme.bright).lineLimit(1)

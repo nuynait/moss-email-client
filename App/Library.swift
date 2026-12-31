@@ -20,7 +20,7 @@ final class LibraryKeeper {
         return Bundle.main.bundleIdentifier == AppSettings.domain
     }()
 
-    /// The settings on screen are read again (AppModel sets it).
+    /// The settings on screen are read again (the hub sets it).
     var onLoaded: (() -> Void)?
     private var settings: LibrarySettings?
     private var folder: DataFolder?
@@ -225,6 +225,20 @@ enum LibraryPanels {
     }
 }
 
+extension AccountHub {
+    /// The end of the quit that opens another library.
+    func openNextLibrary() {
+        guard let path = nextLibrary else { return }
+        models.forEach { $0.mail.sessions.stopAllForQuit() }
+        LibraryKeeper.shared.save()
+        AppSettings.setDataFolder(path)
+        AppLog.shared.write(.info, "library", "opening another library")
+        do { try Relaunch.afterQuit(Bundle.main.bundleURL) } catch {
+            AppLog.shared.write(.error, "library", "the app could not start itself again: \(error.localizedDescription)")
+        }
+    }
+}
+
 // MARK: actions
 
 extension AppModel {
@@ -257,12 +271,12 @@ extension AppModel {
     /// Everything that could be lost is asked first, so the panel is the last question.
     private func leavingLibrary(_ go: @escaping () -> Void) {
         guard LibraryKeeper.active else { mail.notice = "preview: the library stays"; return }
-        guard !send.isHolding else { mail.notice = "an email is about to be sent · undo it or wait a moment"; return }
+        guard !hub.isHolding else { mail.notice = "an email is about to be sent · undo it or wait a moment"; return }
         leavingPane { [weak self] in
             // From the run loop: a panel opened from the main queue would keep everything on that queue waiting.
             RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated {
                 guard let self else { return }
-                let working = self.mail.sessions.workingCount
+                let working = self.hub.sessionsWorking
                 if working > 0 {
                     let text = "\(working == 1 ? "An agent is" : "\(working) agents are") still working. It stops when another library opens; what is written so far is kept."
                     guard LibraryPanels.alert("Agents are working in this library", text, buttons: ["Go On", "Cancel"]) == 0 else { return }
@@ -275,22 +289,10 @@ extension AppModel {
     /// The app quits as it always does (an open draft is saved) and opens again with the other library.
     func switchLibrary(to path: String) {
         guard DataFolder(path: path).path != dataFolder.path || !dataFolder.state.isReady else { return }
-        nextLibrary = Self.tildePath(DataFolder(path: path).path)
+        hub.nextLibrary = Self.tildePath(DataFolder(path: path).path)
         NSApp.terminate(nil)
         // Only when the quit was cancelled: a later ⌘Q is a plain quit again.
-        nextLibrary = nil
-    }
-
-    /// The end of the quit.
-    func openNextLibrary() {
-        guard let path = nextLibrary else { return }
-        mail.sessions.stopAllForQuit()
-        LibraryKeeper.shared.save()
-        AppSettings.setDataFolder(path)
-        AppLog.shared.write(.info, "library", "opening another library")
-        do { try Relaunch.afterQuit(Bundle.main.bundleURL) } catch {
-            AppLog.shared.write(.error, "library", "the app could not start itself again: \(error.localizedDescription)")
-        }
+        hub.nextLibrary = nil
     }
 
     // MARK: backup
@@ -304,11 +306,13 @@ extension AppModel {
             let copy = LibraryCopy(name: name)
             let result = copy.run(self.mail.dataFolder, to: path) { [weak self] in
                 guard let self else { return }
-                if let c = self.compose { _ = await c.save() }
                 LibraryKeeper.shared.save()
-                await self.mail.pauseFetching()
+                for m in self.hub.models {
+                    _ = await m.compose?.save()
+                    await m.mail.pauseFetching()
+                }
             }
-            self.mail.resumeFetching()
+            self.hub.models.forEach { $0.mail.resumeFetching() }
             switch result {
             case .success(let r):
                 AppLog.shared.write(.info, "library", "backed up: \(r.files) files, \(r.bytes) bytes")

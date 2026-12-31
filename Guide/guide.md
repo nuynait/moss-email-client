@@ -59,9 +59,13 @@ If MOSS Mail says the Gmail API is off, press **Turn On the Gmail API**, press *
 
 If Google says the app is blocked, a Workspace admin has to allow the client: Admin console → Security → API controls.
 
+### Name and description
+
+Give the account a short **name**, such as Work or Personal, and a **description** of what it is for: "Doctor, bank and family. No shopping and no newsletters." The name is how you tell your accounts apart. Agents read both to pick the right account, so say what belongs there and what doesn't. You can change them any time in Settings → Accounts.
+
 ### Agent access
 
-This step is optional. It lets AI agents on your Mac search **all** of your Gmail through MOSS Mail, read-only. Without it, agents can still read the mail that is on this Mac.
+This step is optional. It lets AI agents on your Mac search **all** of your Gmail through MOSS Mail, read-only. Without it, agents can still read the mail that is on this Mac, in every account.
 
 It is a second sign-in, with the second client file. With personal Gmail you make that file with the same Google form, this time with "Use this client for an AI-powered agent" ticked. Agents never see the sign-in itself: they ask MOSS Mail, and MOSS Mail asks Google. When Google wants your approval, the question shows up in the app.
 
@@ -107,12 +111,30 @@ The tabs across the top are your mailboxes. Everything works with the mouse, and
 | `/` | search the mail on this Mac |
 | `⇧↩` | in the search field: search all of Gmail |
 | `1` to `9` | go to a tab |
+| `⌘1` to `⌘9` | go to an account |
+| `⌘⇧F` | search all accounts |
 | `⌘K` | find any command by name |
 | `?` | all keys, with a search and a key look-up |
 
 **Sending** always shows the whole email once more. After you press send there are a few seconds to take it back.
 
 **Drafts** save themselves, and each keeps its earlier versions (`⌘Y`).
+
+## Accounts
+
+MOSS Mail can hold as many Gmail and Google Workspace accounts as you like. You see one at a time. The others keep getting their mail, and their agents keep working.
+
+**Add one**: click the account's name at the top left and choose **Add Account…**, or go to Settings → Accounts. The setup is shorter than the first time. You can finish it later and keep using your other accounts. With personal Gmail, every account needs its own Google client, made while you are signed in to that account.
+
+**Switch**: click the account's name, or press `⌘1` to `⌘9`, or `⌘⇧[` and `⌘⇧]` for the one before and after. The number beside the name is how many tracked topics in your *other* accounts need you.
+
+**Search all accounts** with `⌘⇧F`. `↩` looks at the mail on this Mac, `⇧↩` asks Gmail. The results are listed by account, and `v` shows one account only. Opening a result takes you to its account; `esc` brings you back to the search. **Global Search** stays in the title bar of every account until you close it with ✕.
+
+**Sending**: a reply goes out from the account the mail came to. A new email goes out from the account on screen, and the send question says which one that is. When an agent wants to send something, the account is in a wide colored band at the top, and for a new email you can change it there.
+
+**Settings → Accounts** has the order (drag them), and for each account its name, description, color, notifications, signatures, mail filters and agent access. Notifications start with the account's name.
+
+**Remove Account…** asks whether to keep the account's mail on this Mac. If you keep it, everything is back when you add the account again. Nothing changes in Gmail.
 
 ## Tracking
 
@@ -153,7 +175,7 @@ To add or remove the tools later: Settings → Integrations.
 
 ## Mail filters
 
-Settings → Mail filters lists your Gmail filters that skip the inbox.
+Settings → Accounts → **Mail filters** lists the account's Gmail filters that skip the inbox.
 
 ![Mail filters in Settings](images/filters.png)
 
@@ -171,11 +193,13 @@ To see the mail that wasn't downloaded, press `f` in **All mail** or in a search
 
 MOSS Mail checks for a new version by itself and installs it at a quiet moment: when its window is closed, nothing is being sent and no agent is working.
 
+A new version sometimes has to change how your library is stored. It does that when it opens, usually too fast to see. If it doesn't work, MOSS Mail puts everything back as it was and tells you what stopped. You can try again, let one of your agents repair it, or report it. Your mail is safe either way. An older version can't open a library that a newer one has updated.
+
 Settings → General shows your version, has the switch for automatic updates, and a **Check for Updates** button (`u`). The menu bar icon has it too.
 
 ## Problems and logs
 
-**No new mail?** The top bar shows when MOSS Mail last heard from Gmail, and `⌘R` checks at once. If a sign-in ran out, the app says so and opens the sign-in again.
+**No new mail?** The top bar shows when MOSS Mail last heard from Gmail, and `⌘R` checks at once. If Google ended a sign-in, a line at the top says so: press **Sign In Again**. Until then you can read everything that is on this Mac.
 
 **Your library is missing?** If it is on an external disk, plug the disk in. MOSS Mail waits and never writes your mail anywhere else.
 
@@ -215,5 +239,5 @@ Don't keep the library you work in inside iCloud Drive, Dropbox or a similar fol
 
 - Your mail, drafts and notes are in your library on this Mac. Nothing goes to a server of ours: there is none.
 - MOSS Mail talks to Google. The agents you use talk to their own services, as they do without MOSS Mail.
-- **Signing out** asks whether to keep the mail on this Mac or delete it. Either way nothing changes in Gmail.
-- To remove MOSS Mail: sign out and delete the mail, then drag the app from Applications to the Trash.
+- **Removing an account** (Settings → Accounts) asks whether to keep its mail on this Mac or delete it. Either way nothing changes in Gmail.
+- To remove MOSS Mail: remove your accounts and delete their mail, then drag the app from Applications to the Trash.

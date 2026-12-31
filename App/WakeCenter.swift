@@ -9,13 +9,15 @@ import SwiftUI
 /// another app.
 @MainActor
 final class WakeCenter {
-    private let sessions: AgentSessions
-    private let showApp: () -> Void
+    /// Every account's sessions.
+    private let all: () -> [AgentSessions]
+    /// Brings the window forward, with the account whose sessions these are.
+    private let showApp: (AgentSessions) -> Void
     private var panels: [String: WakePanelController] = [:]
     private var timer: Timer?
 
-    init(sessions: AgentSessions, showApp: @escaping () -> Void) {
-        self.sessions = sessions
+    init(sessions all: @escaping () -> [AgentSessions], showApp: @escaping (AgentSessions) -> Void) {
+        self.all = all
         self.showApp = showApp
     }
 
@@ -31,12 +33,12 @@ final class WakeCenter {
 
     private func scan() {
         let fm = FileManager.default
-        let live = Set(sessions.sessions.map(\.id))
+        let live = Set(all().flatMap { $0.sessions.map(\.id) })
         for (id, panel) in panels where !live.contains(id) {
             panel.close()
             panels.removeValue(forKey: id)
         }
-        for record in sessions.sessions {
+        for sessions in all() { for record in sessions.sessions {
             let dir = Self.wakeFolder(record)
             guard let names = try? fm.contentsOfDirectory(atPath: dir) else { continue }
             for name in names.filter({ $0.hasSuffix(".txt") }).sorted() {
@@ -44,17 +46,17 @@ final class WakeCenter {
                 let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
                 try? fm.removeItem(atPath: path)
                 guard let wake = Wake(record: record, text: text) else { continue }
-                show(wake)
+                show(wake, sessions)
             }
-        }
+        } }
     }
 
-    private func show(_ wake: Wake) {
+    private func show(_ wake: Wake, _ sessions: AgentSessions) {
         if let panel = panels[wake.record.id] {
             panel.update(wake)
             return
         }
-        let panel = WakePanelController(wake: wake, sessions: sessions, showApp: showApp) { [weak self] in
+        let panel = WakePanelController(wake: wake, sessions: sessions, showApp: { [showApp] in showApp(sessions) }) { [weak self] in
             self?.panels.removeValue(forKey: wake.record.id)
         }
         panels[wake.record.id] = panel
@@ -66,8 +68,8 @@ final class WakeCenter {
 
     /// The `-testWake <message>` launch argument shows a panel for the first session, without an agent.
     func showTest(_ message: String) {
-        guard let record = sessions.sessions.first else { return }
-        show(Wake(record: record, message: message, target: .browser))
+        guard let sessions = all().first(where: { !$0.sessions.isEmpty }), let record = sessions.sessions.first else { return }
+        show(Wake(record: record, message: message, target: .browser), sessions)
     }
 }
 

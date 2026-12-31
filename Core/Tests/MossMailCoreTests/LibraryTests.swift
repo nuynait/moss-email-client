@@ -117,6 +117,20 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(saved(a)?["look"] as? String, "terminal")
     }
 
+    /// A damaged settings file is put aside, not written over.
+    func testADamagedSettingsFileIsKept() throws {
+        let a = try library("a"), b = try library("b")
+        LibrarySettings(store: store, domain: domain).follow(a)
+        let damaged = Data(#"{ "settings" : { "look" : "mail", "#.utf8)
+        try b.write(damaged, to: b.path + "/settings.json")
+        let s = LibrarySettings(store: store, domain: domain)
+        s.follow(b)
+        store.set("terminal", forKey: "look")
+        s.keep(in: b)
+        XCTAssertEqual(saved(b)?["look"] as? String, "terminal")
+        XCTAssertEqual(fm.contents(atPath: b.path + "/settings.damaged.json"), damaged)
+    }
+
     func testRecentLibraries() {
         for p in ["~/a", "~/b", "~/a"] { RecentLibraries.note(p, in: store) }
         XCTAssertEqual(RecentLibraries.list(store), ["~/a", "~/b"])

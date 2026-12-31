@@ -122,7 +122,7 @@ func versionJSON(_ v: DraftVersion, body: Bool) -> [String: Any] {
 func runDraft(_ words: [String]) {
     requireFolder()
     let (pos, opts, flags) = parseOptions(words)
-    let account = resolveAccount(opts)
+    let account = resolveAccount(opts, pos)
     let store = DraftStore(folder: folder, accountId: account)
     let mail = MailStore(folder: folder, accountId: account)
     let by = opts["by"] ?? "agent"
@@ -280,8 +280,8 @@ func runSend(_ words: [String]) {
     requireFolder()
     let (pos, opts, flags) = parseOptions(words)
     guard let id = pos.first else { fail("usage: mossmail send <draftId> [--timeout <seconds>] [--no-wait]", .usage) }
-    let account = resolveAccount(opts)
-    let store = DraftStore(folder: folder, accountId: account)
+    let account = resolveAccount(opts, pos)
+    var store = DraftStore(folder: folder, accountId: account)
     guard let r = store.load(id) else {
         if let s = store.sentRecord(id) { print("sent \(s.gmailMessageId)"); exit(Exit.ok.rawValue) }
         fail("mossmail: draft not found: \(id)", .notFound)
@@ -311,7 +311,13 @@ func runSend(_ words: [String]) {
     var editing = false
     print("waiting for the user to review the email in MOSS Mail…")
     while Date().timeIntervalSince(start) < timeout {
-        let state = draftState(id, store: store)
+        var state = draftState(id, store: store)
+        if state == .deleted, let moved = accounts().first(where: { DraftStore(folder: folder, accountId: $0.id).has(id) }) {
+            // The user picked another account for it.
+            store = DraftStore(folder: folder, accountId: moved.id)
+            state = draftState(id, store: store)
+            print("the user changed the account: it goes out from \(moved.title) (\(moved.email))")
+        }
         if case .sent = state {} else if case .deleted = state {} else { last = store.load(id); lastBody = last.map { store.body($0.draftId) } }
         switch state {
         case .sent(let gid):

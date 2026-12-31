@@ -69,3 +69,16 @@ extension DataFolder {
         }
     }
 }
+
+extension DataFolder {
+    /// How much of the disk an account's folder takes. It reads every file's size, so it belongs off the main thread.
+    public func accountSize(_ accountId: String) -> Int64 {
+        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .isRegularFileKey]
+        guard let all = FileManager.default.enumerator(at: URL(fileURLWithPath: accountPath(accountId)), includingPropertiesForKeys: Array(keys)) else { return 0 }
+        var sum: Int64 = 0
+        for case let url as URL in all {
+            if let v = try? url.resourceValues(forKeys: keys), v.isRegularFile == true { sum += Int64(v.totalFileAllocatedSize ?? 0) }
+        }
+        return sum
+    }
+}

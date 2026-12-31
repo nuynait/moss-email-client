@@ -102,7 +102,7 @@ func finish(_ answer: [String: Any], tool: String, json: Bool, account: String) 
 func runGmail(_ words: [String]) {
     requireFolder()
     let (pos, opts, flags) = parseOptions(words)
-    let account = resolveAccount(opts)
+    let account = resolveAccount(opts, pos)
     let agent = AgentGmail(folder: folder, accountId: account)
     let json = flags.contains("json")
     let by = opts["by"] ?? ProcessInfo.processInfo.environment["MOSSMAIL_BY"] ?? "agent"
@@ -154,11 +154,11 @@ func runGmail(_ words: [String]) {
         if json { printJSON(usageJSON(u)) } else { print(usageLine(u)) }
 
     case "signin":
-        // Normally done on MOSS Mail's sign-in page (Settings → Account → Agent access). Kept for setup by hand.
+        // Normally done on MOSS Mail's sign-in page (Settings → Accounts → Agents). Kept for setup by hand.
         if let src = opts["client"] {
             do { try agent.installClient(from: (src as NSString).expandingTildeInPath) }
             catch { fail("mossmail: \(error) (download the Desktop app client's JSON from Google Cloud)", .usage) }
-            print("client saved to \(agent.paths.agentClient)")
+            print("client saved to \(agent.ownClient)")
         }
         guard let record = MailStore(folder: folder, accountId: account).loadAccount() else {
             fail("mossmail: the account has not signed in yet", .notFound)

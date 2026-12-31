@@ -397,7 +397,7 @@ struct StalledBanner: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 6) { if mail.signInEnded { ended } else {
                 HStack(spacing: 10) {
                     Text("⚠ NOT FETCHING").font(Theme.mono(14, .semibold)).foregroundStyle(Theme.red)
                     if let last = mail.lastFetchAt {
@@ -417,13 +417,24 @@ struct StalledBanner: View {
                     Text("mail on this Mac · archive and labels apply here and go to Gmail when fetching resumes")
                         .foregroundStyle(Theme.dim)
                 }
-            }
+            } }
             .font(Theme.mono(13))
             .padding(.horizontal, 20).padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.redBackground)
             .overlay(alignment: .bottom) { Rectangle().fill(Color(hex: 0x6B2620)).frame(height: 1) }
         }
+    }
+
+    @ViewBuilder private var ended: some View {
+        HStack(spacing: 10) {
+            Text("⚠ GOOGLE ENDED THE SIGN-IN").font(Theme.mono(14, .semibold)).foregroundStyle(Theme.red)
+            Text(mail.account?.email ?? "").foregroundStyle(Theme.text).lineLimit(1)
+            Spacer()
+            KeyHint("⌘R", label: mail.signingInAgain ? "waiting for Google…" : "sign in again")
+            KeyHint("esc", label: "hide banner")
+        }
+        Text("mail on this Mac stays readable · new mail waits at Google").foregroundStyle(Theme.dim)
     }
 }
 

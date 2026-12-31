@@ -322,6 +322,8 @@ struct MailSearchRow: View {
     let marked: Bool
     let showsCheck: Bool
     let tracked: Bool
+    /// The global search says where a thread is in the line with the date, instead of a tag.
+    var place: String?
     let toggle: () -> Void
     let act: () -> Void
     @State private var hovering = false
@@ -335,7 +337,7 @@ struct MailSearchRow: View {
             Avatar(name: result.from.isEmpty ? "?" : result.from, size: 34)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
-                    Text(result.subject.isEmpty ? "(no subject)" : result.subject)
+                    Text(MailSearchHighlight.mark(result.subject.isEmpty ? "(no subject)" : result.subject, words: words))
                         .font(MS.font(13, .semibold))
                         .strikethrough(result.state == .notFound, color: MS.muted)
                         .foregroundStyle(result.state == .notFound ? MS.muted : MS.ink)
@@ -369,13 +371,13 @@ struct MailSearchRow: View {
     private var meta: String {
         let when = result.state == .notFound ? "" : Format.when(result.date)
         let count = result.messageCount > 1 ? "\(result.messageCount) messages" : ""
-        return [when, count, result.whereLabel].filter { !$0.isEmpty }.joined(separator: " · ")
+        return [when, count, place ?? result.whereLabel].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     @ViewBuilder private var tag: some View {
         switch result.state {
         case .onThisMac: EmptyView()  // its group header already says "Already on this Mac"
-        case .notDownloaded: MTag(text: result.filtered ? "Filtered out" : "In Gmail", fg: MS.muted, bg: MS.subtle)
+        case .notDownloaded: if place == nil || result.filtered { MTag(text: result.filtered ? "Filtered out" : "In Gmail", fg: MS.muted, bg: MS.subtle) }
         case .downloading: MTag(text: "Downloading", fg: MS.accent, bg: MS.selBg)
         case .downloaded: MTag(text: "Downloaded", fg: MS.ok, bg: MS.okBg)
         case .notFound: MTag(text: "Not found in Gmail", fg: MS.danger, bg: MS.dangerBg)

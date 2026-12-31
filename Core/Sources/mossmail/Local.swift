@@ -45,7 +45,7 @@ func messageText(_ m: StoredMessage) -> String {
 func runSearch(_ words: [String]) {
     requireFolder()
     let (pos, opts, flags) = parseOptions(words)
-    let account = resolveAccount(opts)
+    let account = resolveAccount(opts, pos)
     let query = pos.joined(separator: " ")
     guard !query.isEmpty else { fail("usage: mossmail search <query> [--max N] [--json]", .usage) }
     let record = MailStore(folder: folder, accountId: account).loadAccount()
@@ -68,7 +68,7 @@ func runSearch(_ words: [String]) {
 func runThread(_ words: [String]) {
     requireFolder()
     let (pos, opts, flags) = parseOptions(words)
-    let account = resolveAccount(opts)
+    let account = resolveAccount(opts, pos)
     guard let id = pos.first else { fail("usage: mossmail thread <thread-id> [--json]", .usage) }
     let store = MailStore(folder: folder, accountId: account)
     guard let thread = store.loadThread(id) else {
@@ -101,7 +101,7 @@ func runThread(_ words: [String]) {
 func runLocalCheck(_ words: [String]) {
     requireFolder()
     let (pos, opts, _) = parseOptions(words)
-    let account = resolveAccount(opts)
+    let account = resolveAccount(opts, pos)
     let index = openIndex()
     printJSON(["local": pos.filter { index.contains(account: account, threadId: $0) },
                "missing": pos.filter { !index.contains(account: account, threadId: $0) }])

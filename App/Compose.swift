@@ -366,7 +366,7 @@ final class SendController: ObservableObject {
             hold = nil
             stamp = Stamp(subject: h.subject, at: Date())
             if !mail.windowInFront() {
-                Notifier.post(id: "sent-\(h.draftId)", title: "Sent", body: h.subject)
+                Notifier.post(from: mail.accountId, id: "sent-\(h.draftId)", title: "Sent", body: h.subject)
             }
             quitAfterSend?(true)
             quitAfterSend = nil
@@ -379,7 +379,7 @@ final class SendController: ObservableObject {
             try? mail.drafts?.setStatus(h.draftId, .draft)
             mail.notice = "not sent: \(error) · the draft is kept"
             AppLog.shared.write(.error, "send", "not sent: \(error)")
-            Notifier.post(id: "send-failed-\(h.draftId)", title: "Not sent", body: "\(h.subject): \(error)")
+            Notifier.post(from: mail.accountId, id: "send-failed-\(h.draftId)", title: "Not sent", body: "\(h.subject): \(error)")
             reopen?(h.draftId)
             quitAfterSend?(false)
             quitAfterSend = nil

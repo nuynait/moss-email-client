@@ -523,6 +523,7 @@ struct MailQuestionBar: View {
 
 /// Google asks before an agent reads mail from outside the organization. Only the person can answer; the agent waits.
 struct MailApprovalSheet: View {
+    @EnvironmentObject private var model: AppModel
     let request: AgentAccess.ApprovalRequest
     let waiting: Int
     let answer: (String?) -> Void
@@ -542,6 +543,12 @@ struct MailApprovalSheet: View {
                 GridRow {
                     label("Agent")
                     Text(request.by.capitalizedFirst).foregroundStyle(MS.ink)
+                }
+                if model.hub.several {
+                    GridRow {
+                        label("Account")
+                        MailFromAccount()
+                    }
                 }
                 GridRow {
                     label("Tool")

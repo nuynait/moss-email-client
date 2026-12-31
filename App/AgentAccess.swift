@@ -44,8 +44,6 @@ final class AgentAccess: ObservableObject {
     }
 
     private let mail: MailController
-    private var server: RelayServer?
-    private var serverPath: String?
     private var queue: [ApprovalRequest] = []
     private var waiters: [String: CheckedContinuation<String?, Never>] = [:]
     private var signIn: GoogleSignIn?
@@ -70,13 +68,10 @@ final class AgentAccess: ObservableObject {
         return AgentGmail(folder: mail.dataFolder, accountId: id)
     }
 
-    var socketPath: String { Relay.socketPath(DataPaths(root: mail.dataFolder.path)) }
-
-    /// Re-reads the sign-in state and starts (or stops) the relay with the account.
+    /// Re-reads the sign-in state.
     func reload() {
         guard let agent else {
             hasClient = false; signedIn = false
-            server?.stop(); server = nil; serverPath = nil
             return
         }
         AgentSkillInstall.sync(mail.dataFolder)
@@ -86,7 +81,6 @@ final class AgentAccess: ObservableObject {
         signedIn = hasClient && t != nil
         scope = t?.scope
         refreshUsage()
-        startServer()
     }
 
     func refreshUsage() {
@@ -95,28 +89,10 @@ final class AgentAccess: ObservableObject {
         if u != usage { usage = u }
     }
 
-    private func startServer() {
-        let path = socketPath
-        guard server == nil || serverPath != path else { return }
-        server?.stop()
-        let s = RelayServer(path: path) { [weak self] data in
-            guard let self else { return Data(#"{"ok":false,"outcome":"error","error":"app closing"}"#.utf8) }
-            return await self.handle(data)
-        }
-        do {
-            try s.start()
-            server = s
-            serverPath = path
-        } catch {
-            self.error = "the agent relay did not start: \(error)"
-        }
-    }
-
-    func stop() { server?.stop(); server = nil; serverPath = nil }
-
     // MARK: Relay requests
 
-    private func handle(_ data: Data) async -> Data {
+    /// From the hub's relay: a request that is for this account.
+    func handle(_ data: Data) async -> Data {
         guard let req = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let op = req["op"] as? String else {
             return Self.encode(["ok": false, "outcome": "error", "error": "bad request"])
         }
@@ -248,10 +224,10 @@ final class AgentAccess: ObservableObject {
 
     private static var notSignedIn: Data {
         encode(["ok": false, "outcome": "notSignedIn",
-                "error": "agent access is not set up · MOSS Mail → Settings → Account → Agent access (ask the user)"])
+                "error": "agent access is not set up · MOSS Mail → Settings → Accounts → Agents (ask the user)"])
     }
 
-    private static func encode(_ o: [String: Any]) -> Data {
+    static func encode(_ o: [String: Any]) -> Data {
         (try? JSONSerialization.data(withJSONObject: o, options: [.withoutEscapingSlashes])) ?? Data("{}".utf8)
     }
 
@@ -317,7 +293,8 @@ final class AgentAccess: ObservableObject {
         let fm = FileManager.default
         let dir = DataPaths(root: mail.dataFolder.path).downloads
         guard let names = try? fm.contentsOfDirectory(atPath: dir) else { return }
-        let own = Set(GoogleClientKind.allCases.compactMap { k in k.resolvedPath.flatMap { try? OAuthClientConfig.load(path: $0).clientId } })
+        var own = Set(GoogleClientKind.allCases.compactMap { k in k.resolvedPath.flatMap { try? OAuthClientConfig.load(path: $0).clientId } })
+        if let mine = try? appClient().clientId { own.insert(mine) }
         let files = names.filter { $0.hasSuffix(".json") }.map { dir + "/" + $0 }
         for f in files where OAuthClientConfig.isDesktopClient(path: f) {
             guard let id = try? OAuthClientConfig.load(path: f).clientId, !own.contains(id) else { continue }
@@ -400,7 +377,7 @@ final class AgentAccess: ObservableObject {
         do {
             try DataPaths.makePrivate(DataPaths(root: mail.dataFolder.path).clients)
             try sessions.start(kind: .googleSetup, choice: choice, title: "Agent access setup",
-                               prompt: Self.setupPrompt(DataPaths(root: mail.dataFolder.path).agentClient, kind: clientKind),
+                               prompt: Self.setupPrompt(AgentGmail(folder: mail.dataFolder, accountId: mail.account?.id ?? "").ownClient, kind: clientKind),
                                allowedTools: ["Bash(agent-browser:*)"])
             error = nil
         } catch {
@@ -428,9 +405,15 @@ final class AgentAccess: ObservableObject {
             return URL(string: "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp&clientType=desktop&isAgent=true")!
         case .workspace:
             var c = URLComponents(string: "https://console.cloud.google.com/apis/library/gmailmcp.googleapis.com")!
-            if let id = (try? OAuthClientConfig.load(kind: .workspace))?.projectId { c.queryItems = [URLQueryItem(name: "project", value: id)] }
+            if let id = (try? appClient())?.projectId { c.queryItems = [URLQueryItem(name: "project", value: id)] }
             return c.url!
         }
+    }
+
+    /// The client the account itself signs in with.
+    private func appClient() throws -> OAuthClientConfig {
+        guard let a = mail.account else { return try OAuthClientConfig.load(kind: clientKind) }
+        return try AccountClient(folder: mail.dataFolder, accountId: a.id).load(a.googleClient)
     }
 
     func openConsole() { NSWorkspace.shared.open(consoleURL) }
@@ -459,6 +442,7 @@ final class AgentAccess: ObservableObject {
 
 /// Google's approval question for an agent's call, shown over everything with the app in front.
 struct ApprovalOverlay: View {
+    @EnvironmentObject private var model: AppModel
     let request: AgentAccess.ApprovalRequest
     let waiting: Int
 
@@ -470,6 +454,9 @@ struct ApprovalOverlay: View {
                     Text("GOOGLE ASKS").font(Theme.mono(15, .semibold)).foregroundStyle(Theme.amber).kerning(1)
                     Text("FROM \(request.by.uppercased())").font(Theme.mono(11.5, .semibold))
                         .foregroundStyle(Color(hex: 0x1A1408)).padding(.horizontal, 6).padding(.vertical, 2).background(Theme.amber)
+                    if model.hub.several {
+                        Text(model.accountTitle).font(Theme.mono(12.5, .semibold)).foregroundStyle(model.hub.color(of: model).terminal)
+                    }
                     Text("gmail · \(request.tool)").font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
                     Spacer()
                     TimelineView(.periodic(from: .now, by: 1)) { ctx in
@@ -674,6 +661,7 @@ struct AgentAccessStepView: View {
     @ViewBuilder private var content: some View {
         Text("› MOSS MAIL").font(Theme.mono(15, .semibold)).foregroundStyle(Theme.amber).kerning(1)
         Text("Let your agents read Gmail through MOSS Mail.").font(Theme.mono(19, .medium)).foregroundStyle(Theme.bright)
+        Text("without this step they can already read the mail stored on this Mac, in every account").font(Theme.mono(13)).foregroundStyle(Theme.dim)
         AgentAccessPanel(access: access)
         HStack(spacing: 16) {
             if access.signedIn {
@@ -684,7 +672,7 @@ struct AgentAccessStepView: View {
                     .padding(.horizontal, 16).padding(.vertical, 8).background(Theme.amber)
             }
             if !access.hasClient { KeyHint("i", label: "import client JSON"); KeyHint("o", label: "Cloud Console") }
-            KeyHint("s", label: access.signedIn ? "done" : "skip for now · Settings → Account later")
+            KeyHint("s", label: access.signedIn ? "done" : "skip for now · Settings → Accounts later")
             KeyHint("h", label: "guide")
         }
         .padding(.top, 6)

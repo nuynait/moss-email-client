@@ -154,12 +154,15 @@ or empty folder.
 ```
 ~/MossEmail/
   .moss-email-root.json            marker (see above)
-  settings.json                    the library's settings (section 44)
+  settings.json                    the library's settings (section 44); a damaged one is kept as settings.damaged.json
+  migrations/                      only while a library update is unfinished (section 45)
+  clients/<kind>.json              a Google client file that waits for a sign-in (section 46)
   events.jsonl                     append-only event log (drafts, sends, defers, sessions)
   index.sqlite                     rebuildable search/list index
   accounts/
     <account-id>/                  account id = stable hash of the Gmail address
-      account.json                 address, display name, label ids (moss label id)
+      account.json                 address, name, description, color, label ids, notification settings
+      auth/                        the sign-ins and their Google client files, readable only by the Mac user
       sync.json                    historyId, last full sync, cursors
       threads/<threadId>/
         thread.json                subject, participants, labels, message ids, snippet
@@ -190,9 +193,8 @@ to the library (section 44).
   `esc` to cancel and `r` to reopen the browser.
 - After sign-in the app finds or creates the `moss` label, records its id in
   `account.json`, and starts the first sync with a progress line.
-- **Multi-account ready**: the sidebar has an account header (one account for
-  now); every record is under `accounts/<account-id>/`; Keychain items are per
-  account; key bindings reserve `⌃1`…`⌃9` for switching accounts later.
+- **Several accounts** since 2026-12-30: section 46. Every record is under
+  `accounts/<account-id>/`, the sign-ins too.
 
 ## 6. Screens
 
@@ -775,7 +777,7 @@ macOS notifications (each can be turned off):
 
 - Draft ready (session finished a draft).
 - Session needs input.
-- **Arriving mail, Settings → Notifications** (2026-12-11, user rules):
+- **Arriving mail, Settings → Accounts → Notifications** (2026-12-11, user rules; per account since section 46):
   three options, each email notifies once under the narrowest one that is
   on (tracked reply → reply in any thread → every new email):
   - *Tracked thread replies* (on by default), with the sub-option *wait for
@@ -910,6 +912,7 @@ Requirements that hold in any style:
 | Data folder: `~/MossEmail`, also when it is a volume on an external disk | 2026-12-10 |
 | Design deliverable: one page in several style variations first; then all screens as a clickable prototype in the chosen style | 2026-12-10 |
 | One account in v1, data model multi-account ready | 2026-12-10 |
+| Several accounts, one on screen at a time (section 46); library updates in numbered steps (section 45) | 2026-12-30 |
 | Thread detail is not shown beside the list; it opens on `o` | 2026-12-10 |
 | Visual style C · Terminal; no sessions panel in the list (tab 7 has them); running/idle session counts in the bottom bar | 2026-12-10 |
 | All 15 screens designed in style C; `n` = no reply needed added to the key map | 2026-12-10 |
@@ -998,7 +1001,7 @@ and an earlier one disagree, this section wins.
     "MOSS LABEL REMOVED": after sending the thread loses its tracking label
     and status.
   - Where the toggle starts for an untracked thread or a new email:
-    **Settings → Account → Track sent emails** (`⇧L` there; off by default).
+    **Settings → General → Track every email I send** (`⇧L` there; off by default).
     On also tracks mail sent from Gmail web or the phone when sync sees it;
     emails sent from the app follow the choice made on their confirm (kept in
     the sent record as `tracked`).
@@ -1749,7 +1752,7 @@ The parent is not an email.
   session) becomes the status; a thread finished before these labels existed
   is relabelled on the next refresh. Sending in a finished thread keeps it
   finished (the "every sent email is tracked" rule skips it).
-- **Tracking labels in Settings → Account**: the three names are editable
+- **Tracking labels in Settings → Accounts**: the three names are editable
   (default `moss`, `moss-done`, `moss-cancelled`). After a change: `a` applies
   as is (labels with the new names are used; the old ones stay in Gmail and
   threads under only them stop counting as tracked), `m` migrates (each old
@@ -1839,7 +1842,7 @@ OAuth client marked "for an AI-powered agent"; the app's own client (sync, sendi
 - **The agent client** is a second Desktop client in the same Cloud project (`clients/agent.json`). The Gmail MCP
   quota is per product, so the app's Gmail API traffic never uses it. Setup: the Gmail MCP API enabled (accepts
   Google's terms; asked first), `gmail.readonly` on the consent screen, the client created with the agent box
-  ticked. The sign-in flow offers it as a step right after Google sign-in (skippable; Settings → Account → `g`
+  ticked. The sign-in flow offers it as a step right after Google sign-in (skippable; Settings → Accounts → Agents → `g`
   later): `a` a setup agent (skill mossmail-google-setup part B), `i` import the JSON, or the steps by hand.
 - **Relay.** The app is the only MCP client. `mossmail gmail search|thread|call|tools` sends one JSON line over a
   Unix socket (`<data>/tmp/relay.sock`, 0600); the app makes the call (stateless Streamable HTTP, protocol
@@ -1869,23 +1872,18 @@ OAuth client marked "for an AI-powered agent"; the app's own client (sync, sendi
   recency; for "add June to the Cc").
   Drafts stay in MOSS Mail (§Q2); sending always waits for the person in the app.
 
-### 37.1 Several accounts (plan, not built)
+### 37.1 Several accounts
 
 - Google runs the Gmail MCP server; nothing is set up per account except an **agent client in a Cloud project
   the account may use** and that account's read-only sign-in. Accounts of one Workspace can share one project and
   client; a personal Gmail or another company needs its own (the same rule as the app's own client).
-- The 5,000 a day belongs to the **project**: usage moves from `accounts/<id>/agent-usage.json` to one file per
-  project number, shared by the accounts that use it.
-- `mossmail accounts --json`: every account (email, work/personal, agent access on/off, today's usage of its
-  project). Every command takes `--account <email>`; with one account it is optional; with several and none given
-  the command fails and lists them, so the agent picks from context or asks. "Search everywhere" = one search per
-  account (10 each).
-- The approval overlay and the top-bar meter name the account they are for.
+- The approval panel names the account it is for. How agents choose an account: section 46.
+- Not built: the 5,000 a day belongs to the **project**, but the app counts per account
+  (`accounts/<id>/agent-usage.json`), so two accounts that share a project each show only their own part.
 
 ## 38. Signatures, account settings (user rules, 2026-12-11)
 
-- Settings has the app's tabs, then a group per account: `ACCOUNT · <email>` with **Account** and **Signatures**.
-  With several accounts each gets its own group; nothing in it is shared between accounts.
+- Signatures belong to an account: Settings → Accounts → Signatures (section 46).
 - `accounts/<id>/signatures.json`: a list of signatures (name, text), one default (the first when none is
   picked), and two switches:
   - **Insert in new drafts** (off by default): new email, reply and forward started in the app begin with two
@@ -2003,8 +2001,8 @@ the first launch with looks asks which one to use. The design has 48 screens, li
   status colours (needs a reply amber, new response orange, follow-up red, done green; waiting for a reply a quiet
   solid grey so it doesn't stand out, cancelled an outlined grey: user 2026-12-23), avatar
   colours from the address. Every text pair at least 4.5:1. Light, Dark or Automatic.
-- **Settings** is a Mac settings window with an icon toolbar (General, Accounts, Mail rules, Agents,
-  Notifications, Integrations, Signatures, Editor).
+- **Settings** is a Mac settings window with an icon toolbar (General, Accounts, Agents, Integrations, Editor,
+  Diagnostics). What belongs to one account is on the Accounts page (section 46).
 - **Light on the Mac**: native SwiftUI/AppKit, the Mac's font, lazy lists, WebKit only for the web view, agents
   in tmux outside the app, animations only on a change (no looping animation except while an agent writes).
 - **Screenshots without the real app**: `scripts/preview-shot.sh` runs the debug build on a copy of the data
@@ -2198,7 +2196,7 @@ Replaces the app's own fetch rules (§23.12): the rules list, `mossmail rules` a
   download too.
 - **Clean up** (Settings, per filter and for all with skip download on): removes the matching mail already on this Mac, with a
   progress bar, only when asked. Tracked threads are never removed.
-- Keys in Settings → Mail filters: `␣` skip download on / off, `a` all, `c` clean up this one, `⇧C` clean up all, `o`
+- Keys in Settings → Accounts → Mail filters: `␣` skip download on / off, `a` all, `c` clean up this one, `⇧C` clean up all, `o`
   Gmail's filters page. `E` on a mail opens Gmail's new-filter page with the sender filled in.
 - The setup step also says that nothing changes in Gmail: the mail is still there and the filters keep working.
 
@@ -2207,7 +2205,7 @@ How it works:
 - `Core/Rules/MailFilters.swift` keeps the filters in `accounts/<id>/mail-filters.json` (the filters as read, the
   unticked ids, the switch) and turns the ticked ones into Gmail searches: `-(…)` leaves their mail out of the first
   download and of keyword search, `{(…) (…)}` finds it. Filters are read at start, every 15 minutes with the fetch,
-  when Settings → Mail filters or the setup step opens, and when the app comes back after "Open in Gmail".
+  when Settings → Accounts → Mail filters or the setup step opens, and when the app comes back after "Open in Gmail".
 - A new thread is judged by a header check (`messages.get` metadata); size and attachment conditions, which headers
   can't answer, are asked with a search. A filter Gmail's search can't express is left alone: its mail downloads.
 - The live rows (`f`) are asked for by the dates on screen plus some rows of look-ahead, 25 at a time, and are never
@@ -2345,3 +2343,103 @@ library is still a plain folder, so agents and `mossmail` work with the one that
 - `mossmail` still says `data folder not found: <path>`: agents know that message.
 - Tests: a debug build with its own bundle id and `-previewOnly YES -testLibrary YES`; `-testPanelPath <folder>` answers
   the panels, `-testChooser YES` asks at launch.
+
+## 45. Library updates (user decision, 2026-12-30)
+
+When a new version of the app stores something differently, a **step** (migration) brings the library along. Code:
+`LibraryMigrations` (the steps), `LibraryMigration` (what a step is), `LibraryUpdater` (runs them), in Core/Library;
+`App/Accounts/LibraryUpdate.swift` and `LibraryUpdatePage.swift` (the pages).
+
+- **The number belongs to the library**: `format` in its marker. A backup from years ago, opened later, gets every step
+  it is missing, in order. A library with a higher number than the app's isn't opened. A library at the app's number
+  costs one comparison at the start.
+- **Two kinds.** A *background* step changes data by itself; the app, the agents' commands and the mail wait for it,
+  usually a fraction of a second. A *page* asks for something only the person knows (the account names); behind
+  it the mail is loaded and new mail keeps coming in.
+- **Every step goes both ways.** `up` changes files only through `MigrationRun`, which keeps the old file first in
+  `migrations/<n>/old`. Then the step's own check runs. Right: the number is raised, and the old files are deleted.
+  Wrong: `down` puts them back, and the step is tried once more. After a crash or a power cut, the next start sees
+  `run.json` and puts the old files back before anything else.
+- **Old files exist only while a step is unfinished.** They are the values that the step changes, never copies of the
+  mail. A step never deletes what can't be fetched from Gmail again.
+- **Required or optional.** A required step that fails twice keeps the app on a page: what stopped, that everything is as
+  before, **Ask Agent to Fix It**, **Try Again**, **Report a Problem…**; the app also looks for a newer version of itself.
+  An optional one lets the app open with a line under the title bar (the same choices, and ✕); it is tried again by the
+  next version of the app.
+- **An agent's repair.** Each step has a guide that says what the data must look like, with an example. The agent looks,
+  says what it found and asks before it changes anything; `mossmail repair keep <n> <path>` keeps a file before it is
+  changed, so *Stop the Agent* undoes all of it; `mossmail repair check <n>` and the app use the step's own check. The
+  session has them as `./library-repair`, the app's own `mossmail` for this library, so it works without the agent tools. The app
+  goes on by itself when the check is right, optional steps that failed run again then too, and the agent's session
+  stays in Sessions with what it did. A step that no agent can do by hand says so (`agentCanHelp: false`), and
+  the page offers only the report.
+- Meanwhile other `mossmail` commands say `the library has to be updated first: open MOSS Mail`.
+
+**To add a step**
+
+1. Take the next number and raise `DataFolderMarker.currentFormat` to it. Never change a step that was released: other
+   libraries have run it. Correct it with a new one.
+2. Write `missing` first: it says in words what isn't right yet, one line per file. It decides whether the step is
+   needed, whether it worked, and whether a repair is right.
+3. Write `up` with `run.editJSON`, `run.remove` and `run.copySecret`; for anything else call `run.keep(path)` first. It must also work on a library where a part is done
+   already. Leave names that it doesn't know as they are. `down` is `run.putBack()` unless there is a reason.
+4. Choose: background or page, required or optional (does the app work without it?), `agentCanHelp`.
+5. Write the guide for somebody who has only the files: where, what right looks like, an example, what not to touch.
+6. Test it in `LibraryUpdateTests` on a library as the older version left it: up, up on a half-done one, a failure in the
+   middle and back, a missing or damaged file. Run the app on a made-up library with the old format
+   (`-previewOnly YES -testLibrary YES`), in both looks.
+7. Say here, below, what it does.
+
+| Step | What it does | |
+|---|---|---|
+| 2 | notification settings from `settings.json` into every `account.json` | background, optional |
+| 3 | the Google client file that an account signs in with into its own `auth/` | background, optional |
+| 4 | asks for a name and a description of every account | page, required |
+
+Format 1 is the library before there were steps (1.0.0 to 1.0.2).
+
+## 46. Several accounts (user decision, 2026-12-30)
+
+Any number of Gmail and Google Workspace accounts in one library. **One is on screen at a time**: lists, search,
+sessions and drafts are about that one. The others go on in the background: they fetch, their agents work, and each is
+as it was left when you come back. Not part of this: one inbox for all accounts, other mail services.
+
+- **Name and description.** Every account has both, also a single one: the name for you (Work, Personal), the description
+  for you and for agents ("Doctor, bank and family. No shopping."). They are asked right after the sign-in. A colour
+  of six comes with it; it never stands alone, the name is always beside it.
+- **Switcher**, at the left of the tabs: the account, and how many tracked topics in the *other* accounts need you
+  (new response, reply owed). Its list has the accounts with their counts, Search All Accounts, Account Settings…,
+  Add Account…. With one account it offers only Add Account; Settings → Accounts → "Show in switcher" hides that row,
+  and with one account the whole switcher.
+- **Keys**: ⌘1 … ⌘9 (also while a picture is open), ⌘⇧[ and ⌘⇧] around. In a picture ⌘0 switches between fitted and real
+  size, since ⌘1 is an account. The order is set in Settings by dragging (`J` `K`). The app opens with the account used
+  last.
+- **Adding**: the setup without the steps that are once per Mac. It can be finished later; the account shows "Setup
+  isn't finished", worked out from what is there. A new account goes to the end.
+- **Google client**: a personal Gmail's file works only for that account, so it moves into the account's `auth/` after the
+  sign-in. A Workspace's also stays in `clients/` for the next account of that organization.
+- **Settings → Accounts**: the list, and for each account Account (name, description, colour, tracking labels, sign-in,
+  mail on this Mac), Notifications, Signatures, Mail filters, Agents. Every other page is for all accounts.
+- **Remove Account…** asks: keep the mail on this Mac (add the account again and everything is back) or delete it, with
+  what exists only here (drafts, summaries). Kept mail is listed under the accounts with its size and Delete….
+- **Sending.** A reply or a forward goes out from the account that has the mail; a new email from the one on screen.
+  With several accounts, drafts and the send question have a From line. An agent's send request shows the account in a
+  wide band in its colour, and Change Account (`a`) for a new email; a reply says that it stays in its account.
+- **The seconds after Send** survive a switch: "Sending from Work" stays, `u` takes it back from any account, and the draft
+  opens in its own. Every other undo belongs to the account on screen.
+- **Global search, ⌘⇧F**: ↩ searches this Mac, ⇧↩ Gmail, in every account. Results come per account, the one on screen
+  first; five each, then "Show N more"; `v` shows one account. Opening one goes to its account, esc comes back to the
+  search. It takes the place of the Search tab in every account until it is closed with ✕ or `X`, never with esc. While
+  it is open, ⇧↩ in any account searches all. With one account ⌘⇧F is the search page. It isn't kept after a restart.
+- **Notifications** start with the account's name ("Work: New reply · Priya Raman") and open the topic in its account. **The menu bar
+  icon** counts all accounts; its list has a heading per account and leaves out those that don't need you.
+- **When Google ends a sign-in**, a line under the title bar says so with Sign In Again; stored mail stays readable, and
+  the other accounts go on.
+- **Agents**: `mossmail accounts --json` lists address, name and description. A command takes the account from
+  `--account <name>`, or from the topic or draft it is about, or from the session (`MOSSMAIL_ACCOUNT`), or it is the only
+  one; else it fails and lists them. The Gmail skill starts with the account that fits best and goes on to others only
+  when it found nothing. Agents on this Mac can read the stored mail of every account; the setup says so.
+- **In the code**: `AccountHub` has one `AppModel` with its `MailController` per account; the root view belongs to the
+  one on screen (`.id`), so nothing of two accounts is drawn or mixed. Panels about another account lie over it with
+  that account's model (`hub.asking`). Files: `App/Accounts/`. A made-up library with two accounts:
+  `demo-mailbox <folder> --two [--asks]`.

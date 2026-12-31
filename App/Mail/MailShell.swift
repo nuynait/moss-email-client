@@ -35,6 +35,8 @@ struct MailShell: View {
             }
         }
         .background(MS.bg)
+        .coordinateSpace(name: "mailWindow")
+        .overlayPreferenceValue(SwitcherPlace.self, alignment: .topLeading) { MailAccountMenuLayer(x: $0) }
         .ignoresSafeArea()
     }
 
@@ -45,12 +47,13 @@ struct MailShell: View {
             MailTitleBar()
                 .allowsHitTesting(!model.vimEditing).opacity(model.vimEditing ? 0.5 : 1)
                 .zIndex(2)
-            if folder.state.isReady && mail.accountState == .ready && mail.isStalled && !mail.bannerHidden {
+            if folder.state.isReady && mail.accountState == .ready && mail.showsBanner {
                 MailStalledBanner().transition(.move(edge: .top).combined(with: .opacity))
             }
+            MailUpdateNote(update: model.hub.update)
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .animation(MS.spring, value: mail.isStalled && !mail.bannerHidden)
+        .animation(MS.spring, value: mail.showsBanner)
         .background(MS.bg)
         .foregroundStyle(MS.ink)
         .font(MS.body)
@@ -59,6 +62,7 @@ struct MailShell: View {
         .overlay { MailComposeOverlays() }
         .overlay { MailFirstDownloadOverlay() }
         .overlay { MailOverlayLayer() }
+        .overlay { MailAskingLayer() }
         .overlay { if look.look == nil { MailLookPicker() } }
         .accessibilityHidden(model.imagePreview != nil)
         .onChange(of: folder.state.isReady) { _, ready in if !ready { model.imagePreview = nil } }
@@ -81,6 +85,7 @@ struct MailShell: View {
 let mailTitleBarHeight: CGFloat = 52
 
 struct MailTitleBar: View {
+    @EnvironmentObject private var hub: AccountHub
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var folder: DataFolderMonitor
     @EnvironmentObject private var mail: MailController
@@ -90,6 +95,7 @@ struct MailTitleBar: View {
     var body: some View {
         HStack(spacing: 10) {
             Color.clear.frame(width: look.trafficLightsEnd > 0 ? look.trafficLightsEnd + 6 : 6, height: 1)
+            MailAccountSwitcher()
             if ready {
                 IconButton(icon: "sidebar.left", help: look.showList ? "Hide the topic list (⌃⌘S)" : "Show the topic list beside the thread (⌃⌘S)",
                            on: look.showList) {
@@ -100,7 +106,12 @@ struct MailTitleBar: View {
             Spacer(minLength: 8)
             if ready && model.currentTab != 8 { MailSearchBox(search: mail.searchText).frame(minWidth: 120, idealWidth: 240, maxWidth: 260) }
             UpdatePill()
-            MailFetchStatus().layoutPriority(-1)
+            // While another account is set up, the one that was open goes on and says so.
+            if model.setupUnfinished, let back = model.hub.before(model) {
+                MailFetchStatus(account: back.accountTitle).accountEnvironment(back, model.hub).layoutPriority(-1)
+            } else {
+                MailFetchStatus().layoutPriority(-1)
+            }
             MailMoreMenu()
         }
         .padding(.trailing, 12)
@@ -119,9 +130,11 @@ struct MailTitleBar: View {
                 let n = i + 1
                 let on = model.currentTab == n && !isSettings && ready
                 HStack(spacing: 5) {
-                    Text(name)
-                    if let c = count(n) {
-                        Text("\(c)").foregroundStyle(MS.muted).fontWeight(.regular).contentTransition(.numericText())
+                    if n == 8, hub.globalOpen { MailGlobalTab(search: hub.global, on: on) } else {
+                        Text(name)
+                        if let c = count(n) {
+                            Text("\(c)").foregroundStyle(MS.muted).fontWeight(.regular).contentTransition(.numericText())
+                        }
                     }
                 }
                 .font(MS.font(13, on ? .semibold : .medium))
@@ -137,7 +150,7 @@ struct MailTitleBar: View {
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { if ready { withAnimation(MS.spring) { model.goTab(n) } } }
-                .help("\(name) (\(n))")
+                .help(n == 8 && hub.globalOpen ? "Global search (8 or ⌘⇧F)" : "\(name) (\(n))")
             }
         }
         .padding(3)
@@ -175,7 +188,7 @@ struct MailSearchBox: View {
     var body: some View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass").font(MS.font(12, .medium)).foregroundStyle(MS.muted)
-            TextField("", text: $search.text, prompt: Text("Search mail").foregroundStyle(MS.muted))
+            TextField("", text: $search.text, prompt: Text(model.hub.several ? "Search \(model.accountTitle)" : "Search mail").foregroundStyle(MS.muted))
                 .textFieldStyle(.plain)
                 .font(MS.body)
                 .focused($focused)
@@ -307,6 +320,8 @@ struct MSRowButtonStyle: ButtonStyle {
 
 /// "● Updated just now" at the right of the title bar.
 struct MailFetchStatus: View {
+    /// Another account's than the one on screen.
+    var account: String?
     @EnvironmentObject private var mail: MailController
     @EnvironmentObject private var folder: DataFolderMonitor
 
@@ -316,7 +331,7 @@ struct MailFetchStatus: View {
             HStack(spacing: 6) {
                 if mail.fetching { MSSpinner(size: 10) } else { Circle().fill(color).frame(width: 7, height: 7) }
                 ViewThatFits(in: .horizontal) {
-                    Text(text).lineLimit(1)
+                    Text(account.map { "\($0): " + text.prefix(1).lowercased() + text.dropFirst() } ?? text).lineLimit(1).fixedSize()
                     EmptyView()
                 }
             }
@@ -334,6 +349,7 @@ struct MailFetchStatus: View {
         case .filtersStep: return ("Signed in", MS.ok, "The first download starts after this step")
         default: return ("Not signed in", MS.faint, "Sign in to fetch mail")
         }
+        if mail.signInEnded { return ("Signed out by Google", MS.danger, "Google ended the sign-in · click to sign in again (⌘R)") }
         if mail.isStalled, let since = mail.stalledSince {
             return ("Not updated for \(Format.span(now.timeIntervalSince(since)))", MS.danger, mail.stallCause)
         }
@@ -396,11 +412,17 @@ struct MailStalledBanner: View {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(MS.warn)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title(now: ctx.date)).font(MS.font(13, .semibold)).foregroundStyle(MS.ink)
-                    Text("\(mail.stallCause) · Mail on this Mac still works; changes go to Gmail when it's back.")
+                    Text(mail.signInEnded ? "Mail on this Mac stays readable. New mail waits at Google until you sign in again."
+                         : "\(mail.stallCause) · Mail on this Mac still works; changes go to Gmail when it's back.")
                         .font(MS.small).foregroundStyle(MS.ink3).lineLimit(1)
                 }
                 Spacer()
-                MButton("Try Now", icon: "arrow.clockwise", help: "Fetch now (⌘R)") { mail.retryNow() }
+                if mail.signInEnded {
+                    MButton(mail.signingInAgain ? "Waiting for Google…" : "Sign In Again", icon: "arrow.up.right", kind: .primary,
+                            help: "Opens Google in your browser (⌘R)") { mail.signInAgain() }
+                } else {
+                    MButton("Try Now", icon: "arrow.clockwise", help: "Fetch now (⌘R)") { mail.retryNow() }
+                }
                 MButton("Hide", kind: .ghost, help: "Hide this banner (esc)") { withAnimation(MS.spring) { mail.bannerHidden = true } }
             }
             .padding(.horizontal, 16).padding(.vertical, 9)
@@ -410,6 +432,7 @@ struct MailStalledBanner: View {
     }
 
     private func title(now: Date) -> String {
+        if mail.signInEnded { return "Google ended the sign-in" + (mail.account.map { " of \($0.email)" } ?? "") }
         guard let last = mail.lastFetchAt else { return "Mail hasn't updated yet" }
         return "Mail hasn't updated since \(Format.clock(last)) (\(Format.ago(last, now: now)))"
     }
@@ -446,12 +469,15 @@ struct MailToasts: View {
 }
 
 struct MailNoticeToast: View {
+    @EnvironmentObject private var hub: AccountHub
+    @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var mail: MailController
     let text: String
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "info.circle.fill").foregroundStyle(MS.accent)
+            if model.foundFrom != nil, text.hasPrefix("You are in") { AccountTile(letter: model.accountLetter, color: hub.color(of: model)) }
+            else { Image(systemName: "info.circle.fill").foregroundStyle(MS.accent) }
             Text(Self.sentence(text)).foregroundStyle(MS.ink).lineLimit(2)
         }
         .font(MS.body)
@@ -488,6 +514,7 @@ struct MailWorkspace: View {
         switch model.screen {
         case .tab(4): MailDraftsTab()
         case .tab(7): MailSessionsTab()
+        case .tab(8) where model.hub.globalOpen: MailGlobalPage(search: model.hub.global)
         case .tab(8): MailSearchTab(search: mail.gmailSearch)
         default: GeometryReader { geo in split(width: geo.size.width) }
         }

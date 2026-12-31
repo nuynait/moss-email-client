@@ -17,6 +17,20 @@ final class GoogleClientSetup: ObservableObject {
     @Published private(set) var agentError: String?
     @Published private(set) var clientError: String?
     private var timer: Timer?
+    /// The waiting file isn't the one for this account: another one takes its place.
+    private var passedOver: [GoogleClientKind: Date] = [:]
+
+    /// The client that is here belongs to somebody else: ask for a new one. Accounts that use it have their own copy.
+    var canStartOver: Bool { hasClient && FileManager.default.fileExists(atPath: kind.path) }
+
+    func startOver() {
+        guard canStartOver, let made = mtime(kind.path) else { return }
+        passedOver[kind] = made
+        check()
+        watch()
+    }
+
+    private func isPassedOver(_ k: GoogleClientKind) -> Bool { passedOver[k].map { mtime(k.path) == $0 } ?? false }
 
     var hasClient: Bool { ready.contains(kind) }
 
@@ -83,7 +97,7 @@ final class GoogleClientSetup: ObservableObject {
         adoptDownloadedClient()
         var now = Set<GoogleClientKind>()
         for k in GoogleClientKind.allCases {
-            guard let path = k.resolvedPath else { continue }
+            guard let path = k.resolvedPath, !(path == k.path && isPassedOver(k)) else { continue }
             do {
                 _ = try OAuthClientConfig.load(path: path)
                 guard OAuthClientConfig.isDesktopClient(path: path) else {
@@ -106,13 +120,14 @@ final class GoogleClientSetup: ObservableObject {
     private func adoptDownloadedClient() {
         let fm = FileManager.default
         let dir = DataPaths.current.downloads
-        guard !fm.fileExists(atPath: kind.path),
+        guard !fm.fileExists(atPath: kind.path) || isPassedOver(kind),
               let names = try? fm.contentsOfDirectory(atPath: dir) else { return }
         let files = names.filter { $0.hasSuffix(".json") }.map { dir + "/" + $0 }
             .sorted { (mtime($0) ?? .distantPast) > (mtime($1) ?? .distantPast) }
         guard let newest = files.first(where: { OAuthClientConfig.isDesktopClient(path: $0) }) else { return }
         do {
             try DataPaths.makePrivate(DataPaths.current.clients)
+            if fm.fileExists(atPath: kind.path) { try fm.removeItem(atPath: kind.path) }
             try fm.moveItem(atPath: newest, toPath: kind.path)
             try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: kind.path)
         } catch {
