@@ -58,6 +58,7 @@ struct MailShell: View {
         .foregroundStyle(MS.ink)
         .font(MS.body)
         .tint(MS.btn)
+        .overlay { FindPanelLayer() }
         .overlay(alignment: .bottom) { MailToasts() }
         .overlay { MailComposeOverlays() }
         .overlay { MailFirstDownloadOverlay() }
@@ -104,7 +105,7 @@ struct MailTitleBar: View {
             }
             tabs
             Spacer(minLength: 8)
-            if ready && model.currentTab != 8 { MailSearchBox(search: mail.searchText).frame(minWidth: 120, idealWidth: 240, maxWidth: 260) }
+            if ready { MailSearchBox(find: model.find).frame(minWidth: 120, idealWidth: 240, maxWidth: 260) }
             UpdatePill()
             // While another account is set up, the one that was open goes on and says so.
             if model.setupUnfinished, let back = model.hub.before(model) {
@@ -130,7 +131,7 @@ struct MailTitleBar: View {
                 let n = i + 1
                 let on = model.currentTab == n && !isSettings && ready
                 HStack(spacing: 5) {
-                    if n == 8, hub.globalOpen { MailGlobalTab(search: hub.global, on: on) } else {
+                    if n == 8 { SearchTabLabel(results: model.results, on: on) } else {
                         Text(name)
                         if let c = count(n) {
                             Text("\(c)").foregroundStyle(MS.muted).fontWeight(.regular).contentTransition(.numericText())
@@ -150,7 +151,7 @@ struct MailTitleBar: View {
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { if ready { withAnimation(MS.spring) { model.goTab(n) } } }
-                .help(n == 8 && hub.globalOpen ? "Global search (8 or ⌘⇧F)" : "\(name) (\(n))")
+                .help("\(name) (\(n))")
             }
         }
         .padding(3)
@@ -176,124 +177,6 @@ struct MailTitleBar: View {
 
 enum MailTabs {
     static let titles = ["Inbox", "Tracked", "Waiting", "Drafts", "Sent", "All mail", "Sessions", "Search", "Finished"]
-}
-
-/// The search box in the title bar: types into the current list's local search (`/`); ⇧↩ searches all of Gmail.
-struct MailSearchBox: View {
-    @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var mail: MailController
-    @ObservedObject var search: SearchText
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass").font(MS.font(12, .medium)).foregroundStyle(MS.muted)
-            TextField("", text: $search.text, prompt: Text(model.hub.several ? "Search \(model.accountTitle)" : "Search mail").foregroundStyle(MS.muted))
-                .textFieldStyle(.plain)
-                .font(MS.body)
-                .focused($focused)
-                .onChange(of: search.text) { _, q in
-                    // Typing starts the search (a click alone changes nothing): on the current list, or on the last
-                    // list when another tab is showing.
-                    if !mail.searchActive, !q.isEmpty { begin() }
-                    if mail.searchActive { mail.runLocalSearchSoon() }
-                }
-            if mail.searchActive {
-                Button {
-                    mail.endLocalSearch()
-                    focused = false
-                } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(MS.faint)
-                }
-                .buttonStyle(.plain).help("Clear the search (esc)")
-            } else if !focused {
-                Kbd("/").opacity(0.8)
-            }
-        }
-        .padding(.horizontal, 10).frame(height: 30)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(MS.field))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(focused ? MS.btn : MS.line2, lineWidth: 1))
-        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(MS.selBg, lineWidth: focused ? 3 : 0).padding(-3))
-        .animation(MS.quick, value: focused)
-        .overlay(alignment: .topTrailing) {
-            if focused && !search.text.isEmpty {
-                MailSearchSuggestions(query: search.text) { focused = false }
-                    .msFloating(radius: 12)
-                    .offset(y: 38)
-                    .transition(.opacity.combined(with: .offset(y: -4)))
-            }
-        }
-        .animation(MS.quick, value: focused && !search.text.isEmpty)
-        .onChange(of: mail.searchActive) { _, active in
-            if active && mail.searchFocusOnAppear { focused = true; mail.searchFocusOnAppear = false }
-            if !active { focused = false }
-        }
-        .onAppear {
-            if mail.searchActive && mail.searchFocusOnAppear { focused = true; mail.searchFocusOnAppear = false }
-        }
-        // When the screen changes, the view that had the keys goes away and SwiftUI hands focus to the first field,
-        // this box; the keys belong to the new screen unless a search is running.
-        .onChange(of: model.screen) { _, _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                if focused, !mail.searchActive, mail.localQuery.isEmpty { focused = false }
-            }
-        }
-        .refocus($focused, on: mail.searchFocusTick, blur: mail.searchBlurTick)
-    }
-
-    private func begin() {
-        if AppModel.mailbox(forTab: model.currentTab) == nil || model.groupView != nil || model.link != nil {
-            let q = mail.localQuery
-            model.goTab(AppModel.mailbox(forTab: model.lastListTab) != nil ? model.lastListTab : 1)
-            mail.localQuery = q
-        }
-        if case .thread = model.screen { model.closeThread() }
-        mail.searchActive = true
-    }
-}
-
-/// Under the search box while typing: where else to look.
-struct MailSearchSuggestions: View {
-    @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var mail: MailController
-    let query: String
-    let done: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            let n = mail.visibleRows.count
-            // This Mac first (the usual search, ↩); all of Gmail for what isn't here (⇧↩).
-            if n == 0 {
-                Text("No match on this Mac").font(MS.small).foregroundStyle(MS.muted)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-            } else {
-                row(icon: "laptopcomputer", title: "\(n) on this Mac · in the list", key: "↩") {
-                    mail.flushLocalSearch()
-                    done()
-                }
-            }
-            row(icon: "globe", title: (n == 0 ? "Search all of Gmail for “" : "Not here? All of Gmail for “") + query + "”", key: "⇧↩") {
-                done()
-                model.runGmailSearch()
-            }
-        }
-        .padding(6)
-        .frame(width: 320, alignment: .leading)
-    }
-
-    private func row(icon: String, title: String, key: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: icon).foregroundStyle(MS.accent).frame(width: 16)
-                Text(title).lineLimit(1).foregroundStyle(MS.ink)
-                Spacer()
-                Kbd(key)
-            }
-            .padding(.horizontal, 10).frame(height: 30)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(MSRowButtonStyle())
-    }
 }
 
 /// A full-width row button that lights up on hover (menus, suggestions, pickers).
@@ -476,8 +359,7 @@ struct MailNoticeToast: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            if model.foundFrom != nil, text.hasPrefix("You are in") { AccountTile(letter: model.accountLetter, color: hub.color(of: model)) }
-            else { Image(systemName: "info.circle.fill").foregroundStyle(MS.accent) }
+            Image(systemName: "info.circle.fill").foregroundStyle(MS.accent)
             Text(Self.sentence(text)).foregroundStyle(MS.ink).lineLimit(2)
         }
         .font(MS.body)
@@ -514,8 +396,7 @@ struct MailWorkspace: View {
         switch model.screen {
         case .tab(4): MailDraftsTab()
         case .tab(7): MailSessionsTab()
-        case .tab(8) where model.hub.globalOpen: MailGlobalPage(search: model.hub.global)
-        case .tab(8): MailSearchTab(search: mail.gmailSearch)
+        case .tab(8): ResultsPage(results: model.results)
         default: GeometryReader { geo in split(width: geo.size.width) }
         }
     }

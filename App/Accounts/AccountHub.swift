@@ -32,7 +32,8 @@ final class AccountHub: ObservableObject {
     @Published var switcher: Int?
     /// The global search is open, in every account.
     @Published var globalOpen = false
-    private(set) lazy var global = GlobalSearch(hub: self)
+    private(set) lazy var global = makeGlobal()
+    var globalSink = Set<AnyCancellable>()
 
     let folder: DataFolderMonitor
     let look = LookPrefs()

@@ -10,6 +10,7 @@ struct MailTopicPane: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var mail: MailController
     @EnvironmentObject private var look: LookPrefs
+    @EnvironmentObject private var found: ListFind
     @StateObject private var tail = ScrollTail()
     let state: GroupViewState
 
@@ -33,7 +34,8 @@ struct MailTopicPane: View {
                             MailRow(row: row, selected: false, keyCursor: i == sel, me: me, tracked: tracked,
                                     pending: mail.pendingIds.contains(row.id),
                                     status: tracked ? model.tracking.state(row.id) : nil,
-                                    summary: model.summaries.summary(row.id), phase: model.summaries.phase(row.id))
+                                    summary: model.summaries.summary(row.id), phase: model.summaries.phase(row.id),
+                                    find: found.row(row.id, current: i == sel))
                                 .idBelowPinnedBar(row.id)
                                 .padding(.bottom, 2)
                                 .onTapGesture {
@@ -263,6 +265,7 @@ struct MailLinkList: View {
     @EnvironmentObject private var mail: MailController
     /// Redraws when the selection moves (mail.selectedId lives there, not in the mail's own changes).
     @EnvironmentObject private var selection: ListSelection
+    @EnvironmentObject private var found: ListFind
 
     var body: some View {
         let items = model.linkItems()
@@ -285,7 +288,8 @@ struct MailLinkList: View {
                                         tracked: model.isTracked(item.id),
                                         status: model.isTracked(item.id) ? model.tracking.state(item.id) : nil,
                                         summary: model.summaries.summary(item.id),
-                                        groupCount: model.groups.group(item.id)?.threadIds.count)
+                                        groupCount: model.groups.group(item.id)?.threadIds.count,
+                                        find: found.row(item.id, current: item.id == mail.selectedId))
                                     .opacity(0.7)
                                 Text(link?.editing != nil ? "Uncheck a thread below to take it out; check others to add them."
                                      : "Stays on top; it can't link to itself.")
@@ -326,7 +330,8 @@ struct MailLinkList: View {
         let tracked = model.isTracked(id)
         return MailRow(row: item.row, selected: checked, keyCursor: id == mail.selectedId && !checked, me: me, tracked: tracked,
                        status: tracked ? model.tracking.state(id) : nil, summary: model.summaries.summary(id),
-                       groupCount: model.groups.group(id)?.threadIds.count, showsCheck: true, marked: checked) {
+                       groupCount: model.groups.group(id)?.threadIds.count, showsCheck: true, marked: checked,
+                       find: found.row(id, current: id == mail.selectedId)) {
             toggle(id)
         }
         .id(id)

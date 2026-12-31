@@ -573,6 +573,7 @@ struct SentStamp: View {
 
 /// `4:drafts` (screen Drafts): open drafts, and what this app sent in the last 7 days.
 struct DraftsView: View {
+    @EnvironmentObject private var found: ListFind
     @EnvironmentObject private var model: AppModel
     @StateObject private var tail = ScrollTail()
     @EnvironmentObject private var mail: MailController
@@ -603,7 +604,8 @@ struct DraftsView: View {
                             groupHeader(group, agent: section.agent)
                             ForEach(group.drafts) { d in
                                 let i = index[d.draftId] ?? 0
-                                DraftRow(draft: d, firstLine: model.firstLine(of: d), selected: i == model.draftsRow, inNewGroup: group.threadId == nil)
+                                DraftRow(draft: d, firstLine: model.firstLine(of: d), selected: i == model.draftsRow, inNewGroup: group.threadId == nil,
+                                         find: found.row(d.draftId, current: i == model.draftsRow))
                                     .id("draft-\(i)")
                                     .onTapGesture { model.draftsRow = i }
                             }
@@ -685,8 +687,11 @@ struct DraftRow: View {
     let selected: Bool
     /// Under "new emails" the subject is shown (a topic's header already names it).
     var inNewGroup = false
+    var find: RowFind?
 
     var body: some View {
+        let texts = [inNewGroup ? (draft.subject.isEmpty ? "(no subject)" : draft.subject) : "", draft.toAddresses.first?.display ?? "—", firstLine.isEmpty ? "(empty)" : firstLine]
+        let marks = RowFind.marks(find, texts)
         HStack(alignment: .top, spacing: 0) {
             Text(selected ? "›" : " ").font(Theme.mono(14, .semibold)).foregroundStyle(Theme.amber).frame(width: ListColumns.mark, alignment: .leading)
             VStack(alignment: .leading, spacing: 5) {
@@ -695,7 +700,7 @@ struct DraftRow: View {
             }
             .frame(width: ListColumns.when, alignment: .leading)
             VStack(alignment: .leading, spacing: 5) {
-                Text(draft.toAddresses.first?.display ?? "—").font(Theme.mono(13.5, .semibold)).foregroundStyle(Theme.bright).lineLimit(1)
+                Text(marks[1]).font(Theme.mono(13.5, .semibold)).foregroundStyle(Theme.bright).lineLimit(1)
                 Text(recipients).font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer).lineLimit(1)
             }
             .frame(width: ListColumns.from, alignment: .leading)
@@ -703,11 +708,12 @@ struct DraftRow: View {
                 HStack(spacing: 8) {
                     ModeTag(draft: draft)
                     if inNewGroup {
-                        Text(draft.subject.isEmpty ? "(no subject)" : draft.subject).font(Theme.mono(13.5, .semibold))
+                        Text(marks[0]).font(Theme.mono(13.5, .semibold))
                             .foregroundStyle(Theme.bright).lineLimit(1)
                     }
                 }
-                Text(firstLine.isEmpty ? "(empty)" : firstLine).font(Theme.mono(13)).foregroundStyle(Theme.dim).lineLimit(1)
+                Text(marks[2]).font(Theme.mono(13)).foregroundStyle(Theme.dim).lineLimit(1)
+                if let find, find.inside > 0 { TerminalInside(count: find.inside, current: find.current && !find.shows(texts), what: "the draft") }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 5) {

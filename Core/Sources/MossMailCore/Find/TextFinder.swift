@@ -45,6 +45,9 @@ public struct TextFinder: Sendable, Equatable, Hashable {
         return n
     }
 
+    /// What it looks for, folded, the longest first: a web page is looked through by a script of the app.
+    public var folded: [String] { needles.map { n in String(String.UnicodeScalarView(n.compactMap(Unicode.Scalar.init))) } }
+
     // MARK: finding
 
     /// The byte ranges of every match, in order, without overlaps.

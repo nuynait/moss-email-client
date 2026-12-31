@@ -272,14 +272,14 @@ struct MailFilteredToggle: View {
 
 struct MailSearchFilteredToggle: View {
     @ObservedObject var filters: MailFilterCenter
-    @ObservedObject var search: GmailSearchController
+    @ObservedObject var results: MailResults
 
     var body: some View {
         if filters.set.gmailQuery != nil {
             HStack(spacing: 7) {
-                MSSwitch(search.showsFiltered, label: "Show filtered-out mail (f)") { _ in _ = search.toggleFiltered() }
+                MSSwitch(results.showsFiltered, label: "Show filtered-out mail (f)") { _ in results.toggleFiltered() }
                     .scaleEffect(0.85)
-                Text("Filtered-out mail").font(MS.small).foregroundStyle(search.showsFiltered ? MS.ink2 : MS.muted)
+                Text("Filtered-out mail").font(MS.small).foregroundStyle(results.showsFiltered ? MS.ink2 : MS.muted)
                 Kbd("f").opacity(0.8)
             }
             .help("Mail your Gmail filters keep off this Mac (f)")

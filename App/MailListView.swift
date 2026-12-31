@@ -10,12 +10,13 @@ enum ListColumns {
     static let state: CGFloat = 290
 }
 
-/// The thread list for tabs 1, 2, 5 and 6, with local search (`/`).
+/// The thread list for tabs 1, 2, 5 and 6, with the words of a search marked (`/`).
 struct MailListView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var mail: MailController
     /// Redraws when the selection moves (mail.selectedId lives there, not in the mail's own changes).
     @EnvironmentObject private var selection: ListSelection
+    @EnvironmentObject private var found: ListFind
     let title: String
     @StateObject private var tail = ScrollTail()
 
@@ -41,7 +42,8 @@ struct MailListView: View {
                                               session: SessionBadge(mail.sessions, thread: row.id,
                                                                     writing: model.summaries.isBusy(row.id)),
                                               groupCount: model.groups.group(row.id)?.threadIds.count,
-                                              marked: mail.marked.contains(row.id))
+                                              marked: mail.marked.contains(row.id),
+                                              find: found.row(row.id, current: row.id == mail.selectedId))
                                     .id(row.id)
                                     .overlay(alignment: .leading) { RestoredMark(on: mail.justRestored == row.id) }
                                     .offset(x: mail.leaving.contains(row.id) || mail.returning.contains(row.id) ? -80 : 0)
@@ -73,9 +75,6 @@ struct MailListView: View {
             }
             if let l = model.link {
                 LinkBanner(link: l)
-                if mail.searchActive { SearchField(search: mail.searchText) }
-            } else if mail.searchActive {
-                SearchField(search: mail.searchText)
             } else {
                 Text(summaryLine).font(Theme.mono(13)).foregroundStyle(Theme.dimmer)
                 if mail.progress.phase == .priority || mail.progress.phase == .backfill {
@@ -87,9 +86,9 @@ struct MailListView: View {
                 Text("M").font(Theme.mono(13, .semibold)).foregroundStyle(Theme.amber)
                 Text("tracked ·").font(Theme.mono(13)).foregroundStyle(Theme.dim)
                 KeyHint("L", label: "toggle")
-                if model.currentTab == 6, !mail.searchActive { FilteredHint(filters: mail.filters, filtered: mail.filtered) }
+                if model.currentTab == 6 { FilteredHint(filters: mail.filters, filtered: mail.filtered) }
                 Text("│").foregroundStyle(Theme.separator)
-                KeyHint("/", label: mail.searchActive ? "⇧↩ all of Gmail" : "search")
+                KeyHint("/", label: "search")
             }
         }
         .padding(.horizontal, 20)
@@ -113,7 +112,7 @@ struct MailListView: View {
             Spacer().frame(width: ListColumns.mark)
             col("WHEN", ListColumns.when)
             col("FROM", ListColumns.from)
-            Text(mail.searchActive ? "SUBJECT · MATCH" : "SUBJECT · SUMMARY").frame(maxWidth: .infinity, alignment: .leading)
+            Text("SUBJECT · SUMMARY").frame(maxWidth: .infinity, alignment: .leading)
             col("SESSION", ListColumns.session)
             col("STATUS", ListColumns.state)
         }
@@ -126,10 +125,7 @@ struct MailListView: View {
 
     @ViewBuilder private var emptyState: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if mail.searchActive {
-                Text("no local match for “\(mail.localQuery)”").foregroundStyle(Theme.dim)
-                HStack(spacing: 8) { KeyHint("⇧↩", label: "search all of Gmail for it") }
-            } else if mail.progress.phase == .priority {
+            if mail.progress.phase == .priority {
                 Text("downloading your inbox and moss threads…").foregroundStyle(Theme.dim)
             } else if mail.accountState == .ready && mail.lastFetchAt == nil {
                 HStack(spacing: 8) { Spinner(); Text("first fetch…").foregroundStyle(Theme.dim) }
@@ -140,33 +136,6 @@ struct MailListView: View {
         }
         .font(Theme.mono(13.5))
         .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct SearchField: View {
-    @EnvironmentObject private var mail: MailController
-    @ObservedObject var search: SearchText
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Text("/").foregroundStyle(Theme.amber)
-            TextField("", text: $search.text, prompt: Text("search this Mac · from: to: subject: label: has:attachment").foregroundStyle(Theme.faint))
-                .textFieldStyle(.plain)
-                .font(Theme.mono(14))
-                .foregroundStyle(Theme.bright)
-                .focused($focused)
-                .onChange(of: search.text) { _, _ in mail.runLocalSearchSoon() }
-                .onSubmit { focused = false }
-            if !focused { KeyHint("/", label: "edit").font(Theme.mono(12)) }
-        }
-        .padding(.horizontal, 10).frame(width: 520, height: 30)
-        .overlay(Rectangle().stroke(focused ? Theme.amber.opacity(0.7) : Theme.border, lineWidth: 1))
-        .onAppear {
-            if mail.searchFocusOnAppear { focused = true }
-            mail.searchFocusOnAppear = false
-        }
-        .refocus($focused, on: mail.searchFocusTick, blur: mail.searchBlurTick)
     }
 }
 
@@ -235,13 +204,20 @@ struct ThreadRowView: View {
     var child = false
     /// Marked with `x` for a batch action (DESIGN.md §35).
     var marked = false
+    /// The search on this page.
+    var find: RowFind?
 
     enum LinkMark { case anchor, checked, unchecked }
 
     /// Longest name the FROM column shows before cutting with `…`, so a gap always stays before the subject.
     static let fromLimit = 22
 
+    private var texts: [String] {
+        [row.subject.isEmpty ? "(no subject)" : row.subject, Self.cut(fromLabel), writing ? "" : summary.map { selected ? $0.full : $0.headline } ?? row.snippet]
+    }
+
     var body: some View {
+        let marks = RowFind.marks(find, texts)
         HStack(alignment: .top, spacing: 0) {
             HStack(spacing: 0) {
                 Text(selected ? "›" : " ").foregroundStyle(Theme.amber)
@@ -260,7 +236,7 @@ struct ThreadRowView: View {
             }
             .frame(width: ListColumns.when, alignment: .leading)
             VStack(alignment: .leading, spacing: 6) {
-                Text(Self.cut(fromLabel)).font(Theme.mono(14, row.unread ? .semibold : .regular))
+                Text(marks[1]).font(Theme.mono(14, row.unread ? .semibold : .regular))
                     .foregroundStyle(row.unread ? Theme.bright : Theme.text).lineLimit(1)
                 if let groupCount {
                     Text("◆ \(groupCount) topics").font(Theme.mono(12.5, .semibold)).foregroundStyle(Theme.blue)
@@ -276,15 +252,16 @@ struct ThreadRowView: View {
                     if child { Text("└").foregroundStyle(Theme.faint) }
                     if groupCount != nil {
                         // The parent's title is written by its agent: blue, so it never reads as an email subject.
-                        Text(row.subject.isEmpty ? "(no subject)" : row.subject)
+                        Text(marks[0])
                             .font(Theme.mono(14, .semibold)).foregroundStyle(Theme.blue).lineLimit(1)
                     } else {
-                        Text(row.subject.isEmpty ? "(no subject)" : row.subject)
+                        Text(marks[0])
                             .font(Theme.mono(14, row.unread ? .semibold : .medium))
                             .foregroundStyle(row.unread ? Theme.bright : Theme.text).lineLimit(1)
                     }
                 }
-                line2
+                line2(marks[2])
+                if let find, find.inside > 0 { TerminalInside(count: find.inside, current: find.current && !find.shows(texts), what: groupCount == nil ? "the email" : "the emails") }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 6) {
@@ -341,13 +318,13 @@ struct ThreadRowView: View {
     }
 
     /// Line 2: the summary being written, the summary, a failed summary, or the snippet.
-    @ViewBuilder private var line2: some View {
+    @ViewBuilder private func line2(_ line: AttributedString) -> some View {
         if writing {
             WritingLine(queued: phase == .queued).font(Theme.mono(13))
         } else if let summary {
             let stale = summary.coversDate.map { row.lastDate.timeIntervalSince($0) > 1 } ?? false
             (Text("✦ ").foregroundStyle(Theme.amber.opacity(0.85))
-                + Text(selected ? summary.full : summary.headline).foregroundStyle(selected ? Theme.text : Theme.dim)
+                + Text(line).foregroundStyle(selected ? Theme.text : Theme.dim)
                 + Text(stale ? "  · before the latest message" : "").foregroundStyle(Theme.faint))
                 .font(Theme.mono(13)).lineSpacing(4)
                 .lineLimit(selected ? 4 : 1)
@@ -360,7 +337,7 @@ struct ThreadRowView: View {
                 .font(Theme.mono(13)).foregroundStyle(Theme.faint).lineLimit(1)
         } else {
             let you = row.lastFromEmail == me
-            (Text(you ? "you: " : "").foregroundStyle(Theme.faint) + Text(row.snippet).foregroundStyle(Theme.dim))
+            (Text(you ? "you: " : "").foregroundStyle(Theme.faint) + Text(line).foregroundStyle(Theme.dim))
                 .font(Theme.mono(13)).lineLimit(1)
         }
     }

@@ -297,9 +297,9 @@ enum UIScript {
                 if let e = NSEvent(cgEvent: cg) { NSApp.postEvent(e, atStart: false) }
             }
         case "global":
-            let hub = model.hub, g = hub.global
+            let hub = model.hub, g = model.results
             let parts = g.sections.map { "\($0.model.accountTitle) \($0.shown.count)+\($0.hidden)\($0.part.running ? " running" : "")\($0.part.signedOut ? " signed-out kept \($0.part.kept.count)" : "")" }
-            lines.append("[global \(arg)] on \(model.accountTitle), \(model.screen), open \(hub.globalOpen), “\(g.current?.query ?? "")” \(g.current.map { "\($0.place)" } ?? "") [\(parts.joined(separator: ", "))] at \(g.selected.map { "\(hub.model($0.account)?.accountTitle ?? "?")/\($0.isMore ? "more" : g.result($0)?.subject ?? "?")" } ?? "nothing") marked \(g.marked.count) of \(g.history.count) searches")
+            lines.append("[results \(arg)] on \(model.accountTitle), \(model.screen), \(model.findState) [\(parts.joined(separator: ", "))] at \(g.selected.map { "\(hub.model($0.account)?.accountTitle ?? "?")/\($0.isMore ? "more" : g.result($0)?.subject ?? "?")" } ?? "nothing") marked \(g.marked.count)")
         case "hub":
             // What the hub shows: the account that asks, and every hold and request.
             let h = model.hub
@@ -439,9 +439,9 @@ enum UIScript {
         let wasKey = Date() >= clickUntil
         clickUntil = Date().addingTimeInterval(2)
         guard wasKey else { return }
-        // The first click after that is used up; it goes to the empty title bar between the tabs and the search box.
+        // The first click after that is used up; it goes to an empty spot of the title bar (at 1440 points).
         try? await Task.sleep(nanoseconds: 300_000_000)
-        click(900, 26)
+        click(AccountHub.shared.look.isMail ? 955 : 900, 26)
         try? await Task.sleep(nanoseconds: 300_000_000)
     }
 
@@ -604,7 +604,7 @@ enum UIScript {
             s.append("summary=\(m.mail.selectedId.flatMap { m.summaries.summary($0) } != nil)")
         }
         if m.imagePreview != nil { s.append("image") }
-        if m.mail.searchActive { s.append("search='\(m.mail.localQuery)'") }
+        s.append(m.findState)
         if !m.mail.marked.isEmpty { s.append("marked=\(m.mail.marked.count)") }
         s.append("list=\(m.look.showList) look=\(m.look.look.map { "\($0)" } ?? "nil") appearance=\(m.look.appearance)")
         s.append("rows=\(m.mail.visibleRows.count)")

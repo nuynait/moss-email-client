@@ -9,15 +9,16 @@ enum HTMLWeb {
     /// The web view: hands scroll events to the thread (the view is as tall as its content), re-measures when its
     /// width changes, and ignores clicks while it waits in reserve.
     final class View: WKWebView {
-        var onResize: (() -> Void)?
+        var onResize: (() -> Void)?, onTaller: (() -> Void)?
         var inReserve = false
         override func scrollWheel(with event: NSEvent) {
             if let outer = enclosingScrollView { outer.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
         }
         override func setFrameSize(_ newSize: NSSize) {
-            let widthChanged = abs(newSize.width - frame.width) > 1
+            let widthChanged = abs(newSize.width - frame.width) > 1, taller = newSize.height > frame.height + 1
             super.setFrameSize(newSize)
             if widthChanged { onResize?() }
+            if taller { onTaller?() }
         }
         override func hitTest(_ point: NSPoint) -> NSView? { inReserve ? nil : super.hitTest(point) }
     }
@@ -34,7 +35,7 @@ enum HTMLWeb {
     /// The message's HTML with the app's frame: white page, images no wider than the view, long words and
     /// addresses wrap instead of widening the page.
     static func page(_ html: String) -> String {
-        "<meta charset=utf-8><style>html{overflow:hidden}body{background:#fff;margin:16px;font:14px -apple-system,Helvetica,sans-serif;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style>" + html
+        "<meta charset=utf-8><style>html{overflow:hidden}body{background:#fff;margin:16px;font:14px -apple-system,Helvetica,sans-serif;overflow-wrap:anywhere}img{max-width:100%;height:auto}\(WebFind.style)</style>" + html
     }
 
     /// A thread opened: start a web view now, in the window (a view off screen doesn't start everything it needs
@@ -71,6 +72,7 @@ enum HTMLWeb {
     static func giveBack(_ view: View) {
         view.navigationDelegate = nil
         view.onResize = nil
+        view.onTaller = nil
         DispatchQueue.main.async {
             guard reserve == nil, let content = window?.contentView else { view.removeFromSuperview(); return }
             park(view, in: content)

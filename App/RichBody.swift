@@ -7,6 +7,7 @@ import SwiftUI
 /// lists with their markers; data tables as grids; rules; cards as panels; images where they stood when `m` is
 /// on. Lines and paragraphs between tables, images and cards are one selectable text.
 struct RichBody: View {
+    @Environment(\.findMarks) private var marks
     let blocks: [RichBlock]
     let images: [MessageParser.InlineImage]
     let message: StoredMessage
@@ -20,7 +21,7 @@ struct RichBody: View {
 
     private enum Piece {
         /// Text with U+FFFC where an icon goes; the icons' indexes in order.
-        case flow(AttributedString, [Int])
+        case flow(FlowText, [Int])
         case table([[[RichRun]]], Bool)
         case rule
         case images([Int])
@@ -28,14 +29,28 @@ struct RichBody: View {
         case hidden([Int])
         case card(RichCard)
         case code([String])
+
+        /// What the find counts in it.
+        var texts: [String] {
+            switch self {
+            case .flow(let f, _): return f.strings
+            case .table(let rows, let header): return RichDocument.texts([.table(rows: rows, header: header)])
+            case .card(let c): return RichDocument.texts(c.blocks[...])
+            case .code(let lines): return [lines.joined(separator: "\n")]
+            case .rule, .images, .hidden: return []
+            }
+        }
     }
 
     var body: some View {
+        let pieces = pieces
+        let found = marks?.split(pieces.count) { pieces[$0].texts }
         VStack(alignment: centered ? .center : .leading, spacing: 10) {
-            ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
+            ForEach(Array(pieces.enumerated()), id: \.offset) { i, piece in
+                let marks = found?[i]
                 switch piece {
                 case .flow(let text, let icons):
-                    RichFlow(text: text, icons: icons, images: images, message: message, threadId: threadId,
+                    RichFlow(flow: text, marks: marks, icons: icons, images: images, message: message, threadId: threadId,
                              showImages: showImages, allowRemote: allowRemote)
                         .multilineTextAlignment(centered ? .center : .leading)
                 case .hidden(let ids):
@@ -43,12 +58,13 @@ struct RichBody: View {
                 case .card(let card):
                     RichCardView(card: card, images: images, message: message, threadId: threadId,
                                  showImages: showImages, allowRemote: allowRemote)
+                        .environment(\.findMarks, marks)
                 case .table(let rows, let header):
-                    RichTable(rows: rows, header: header)
+                    RichTable(rows: rows, header: header, marks: marks)
                 case .rule:
                     Rectangle().fill(Theme.separator).frame(height: 1).frame(maxWidth: 520)
                 case .code(let lines):
-                    CodeBox(language: nil, text: lines.joined(separator: "\n"), size: 13)
+                    CodeBox(language: nil, text: lines.joined(separator: "\n"), size: 13, marks: marks)
                 case .images(let ids):
                     HStack(alignment: .top, spacing: 8) {
                         ForEach(ids, id: \.self) { i in
@@ -64,18 +80,18 @@ struct RichBody: View {
     /// Text, list and blank blocks run together into one text; the rest stand alone.
     private var pieces: [Piece] {
         var out: [Piece] = []
-        var flow = AttributedString()
+        var flow = FlowText()
         var icons: [Int] = []
         var lines = 0
         func endFlow() {
             // No blank lines at the edges of a piece.
-            while flow.characters.last == "\n" { flow.characters.removeLast() }
-            if !flow.characters.isEmpty { out.append(.flow(flow, icons)) }
-            flow = AttributedString()
+            flow.trim()
+            if !flow.isEmpty { out.append(.flow(flow, icons)) }
+            flow = FlowText()
             icons = []
             lines = 0
         }
-        func newline() { if lines > 0 { flow += AttributedString("\n") }; lines += 1 }
+        func newline() { if lines > 0 { flow.add(AttributedString("\n"), find: false) }; lines += 1 }
         // Two lines with no blank between, either long enough to wrap, read as one block: a blank goes between.
         let columns = Self.columns(wrapWidth)
         var lastLength: Int?
@@ -85,7 +101,7 @@ struct RichBody: View {
                 let length = runs.filter { $0.image == nil }.reduce(0) { $0 + $1.text.count }
                 if let last = lastLength, last > columns || length > columns, !centered { newline() }
                 newline()
-                flow += Self.attributed(runs)
+                flow.add(Self.attributed(runs), find: true)
                 lastLength = length
                 icons += runs.compactMap(\.image)
             case .bullet(let level, let marker, let runs):
@@ -93,13 +109,13 @@ struct RichBody: View {
                 lastLength = nil
                 var m = AttributedString(String(repeating: "    ", count: level) + "  " + marker + " ")
                 m.foregroundColor = Theme.dim
-                flow += m
-                flow += Self.attributed(runs)
+                flow.add(m, find: false)
+                flow.add(Self.attributed(runs), find: true)
                 icons += runs.compactMap(\.image)
             case .blank:
                 lastLength = nil
                 // One blank line at most, also across images left out.
-                if lines > 0, !flow.characters.isEmpty, flow.characters.last != "\n" { newline() }
+                if lines > 0, !flow.isEmpty, flow.text.characters.last != "\n" { newline() }
             case .table(let rows, let header):
                 lastLength = nil
                 endFlow(); out.append(.table(rows, header))
@@ -193,14 +209,19 @@ struct RichBody: View {
 struct RichTable: View {
     let rows: [[[RichRun]]]
     let header: Bool
+    var marks: FindMarks?
 
     var body: some View {
+        // A cell after a cell, as they are counted.
+        let starts = rows.reduce(into: [0]) { $0.append($0.last! + $1.count) }
+        let cells = rows.flatMap { $0 }
+        let found = marks?.split(cells.count) { RichDocument.texts([.text(cells[$0])]) }
         Grid(alignment: .topLeading, horizontalSpacing: 1, verticalSpacing: 1) {
             ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
                 GridRow {
-                    ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                    ForEach(Array(row.enumerated()), id: \.offset) { c, cell in
                         let head = header && r == 0
-                        Text(RichBody.attributed(cell, size: 13.5))
+                        MarkedText(RichBody.attributed(cell, size: 13.5), found?[starts[r] + c])
                             .font(Theme.mono(13.5, head ? .semibold : .regular))
                             .foregroundStyle(head ? Theme.bright : Theme.text)
                             .textSelection(.enabled)
@@ -245,7 +266,8 @@ enum RichCache {
 struct RichFlow: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var mail: MailController
-    let text: AttributedString
+    let flow: FlowText
+    let marks: FindMarks?
     let icons: [Int]
     let images: [MessageParser.InlineImage]
     let message: StoredMessage
@@ -257,24 +279,26 @@ struct RichFlow: View {
     @Environment(\.multilineTextAlignment) private var alignment
 
     var body: some View {
+        let m = marks?.mark(flow), text = m?.text ?? flow.text
         Group {
             if showImages && !icons.isEmpty {
                 // Text(Image(...)) inside SwiftUI Text cannot receive its own clicks. TextKit links can,
                 // while preserving selection, text wrapping and the neighbouring email links.
-                InlineIconText(text: attributedIcons, open: { i in
+                InlineIconText(text: attributedIcons(text), open: { i in
                     if let asset = asset(at: i) { model.imagePreview = InlineImagePreview(asset) }
                 })
             } else {
-                Text(withoutIcons)
+                Text(found: withoutIcons(text))
                     .font(Theme.mono(14)).foregroundStyle(Theme.text).lineSpacing(5)
                     .textSelection(.enabled)
             }
         }
+        .findAnchor(m?.hasCurrent == true ? marks : nil)
         .fixedSize(horizontal: false, vertical: true)
         .task(id: "\(message.id)|\(allowRemote)|\(showImages)|\(icons)") { await loadIcons() }
     }
 
-    private var withoutIcons: AttributedString {
+    private func withoutIcons(_ text: AttributedString) -> AttributedString {
         guard !icons.isEmpty else { return text }
         var result = text
         while let slot = result.range(of: "\u{FFFC}") { result.removeSubrange(slot) }
@@ -287,7 +311,7 @@ struct RichFlow: View {
         return loadedIcons[key] ?? InlineImageCache[key]
     }
 
-    private var attributedIcons: NSAttributedString {
+    private func attributedIcons(_ text: AttributedString) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 5
         paragraph.alignment = alignment == .center ? .center : .natural
@@ -298,6 +322,7 @@ struct RichFlow: View {
             var attributes: [NSAttributedString.Key: Any] = [.font: run.appKit.font ?? baseFont,
                 .foregroundColor: NSColor(run.swiftUI.foregroundColor ?? Theme.text), .paragraphStyle: paragraph]
             if let url = run.link { attributes[.link] = url }
+            if let mark = run.swiftUI.backgroundColor { attributes[.backgroundColor] = NSColor(mark) }
             if run.swiftUI.underlineStyle != nil { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
             result.append(NSAttributedString(string: value, attributes: attributes))
         }

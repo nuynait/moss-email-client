@@ -80,6 +80,8 @@ struct MailThreadMessages: View {
 
     var body: some View { messages }
 
+    private static let top = "top"
+
     /// Messages folded into the "earlier messages" row.
     private var folded: Range<Int>? {
         let n = vm.messages.count
@@ -94,15 +96,16 @@ struct MailThreadMessages: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     VStack(alignment: .leading, spacing: 14) {
-                        MailThreadHeader(vm: vm)
-                        MailThreadCard(vm: vm)
+                        MailThreadHeader(vm: vm, find: vm.find)
+                        MailThreadCard(vm: vm, find: vm.find)
                     }
+                    .id(Self.top)
                     .padding(.bottom, 16)
                     ForEach(Array(vm.messages.enumerated()), id: \.element.id) { i, m in
                         if let fold, fold.contains(i) {
                             if i == fold.lowerBound { foldRow(fold.count).padding(.bottom, 6) }
                         } else {
-                            MailMessageCard(vm: vm, index: i, message: m, me: me,
+                            MailMessageCard(vm: vm, find: vm.find, index: i, message: m, me: me,
                                             ai: MessageAI(model.summaries, thread: vm.threadId, message: m.id), mail: mail)
                                 .id(m.id)
                                 .padding(.bottom, 6)
@@ -119,7 +122,16 @@ struct MailThreadMessages: View {
                 .animation(MS.spring, value: vm.open)
                 .animation(MS.spring, value: showAll)
             }
+            .onReceive(vm.find.$jump.dropFirst()) { j in
+                // A message that isn't drawn yet comes first; the match in it then brings itself into view (FindAnchor).
+                DispatchQueue.main.async {
+                    guard let p = vm.find.place else { return }
+                    if let i = vm.messages.firstIndex(where: { $0.id == p.message }), folded?.contains(i) == true { showAll = true }
+                    DispatchQueue.main.async { if vm.find.arrived < j { proxy.scrollTo(p.message ?? Self.top, anchor: .top) } }
+                }
+            }
             .onChange(of: vm.selected) { _, i in
+                if vm.find.jumping { return }
                 if let fold, fold.contains(i) { withAnimation(MS.spring) { showAll = true } }
                 guard vm.messages.indices.contains(i) else { return }
                 let id = vm.messages[i].id
@@ -204,9 +216,8 @@ struct MailThreadActions: View {
         let session = mail.sessions.session(for: id)
         HStack(spacing: 6) {
             if showsBack {
-                let global = model.cameFromGlobal(id)
-                MButton(global ? "Global Search" : MailTabs.titles[max(0, min(MailTabs.titles.count - 1, vm.returnTab - 1))], icon: "chevron.left",
-                        kind: global ? .soft : .normal, help: global ? "Back to the global search (esc)" : "Back to the list (esc)") { model.closeThread() }
+                MButton(MailTabs.titles[max(0, min(MailTabs.titles.count - 1, vm.returnTab - 1))], icon: "chevron.left",
+                        help: vm.returnTab == 8 ? "Back to the results (esc)" : "Back to the list (esc)") { model.closeThread() }
                 Rectangle().fill(MS.line2).frame(width: 1, height: 18).padding(.horizontal, 2)
             }
             MButton("Archive", icon: "archivebox", help: tracked && !(st?.status.isFinished ?? true)
@@ -325,6 +336,7 @@ struct MailThreadHeader: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var mail: MailController
     @ObservedObject var vm: ThreadViewModel
+    @ObservedObject var find: ThreadFind
 
     var body: some View {
         let t = vm.thread
@@ -347,8 +359,8 @@ struct MailThreadHeader: View {
                 .buttonStyle(.plain)
                 .help("Open the linked topic: its summary and all its threads")
             }
-            Text(t?.subject.isEmpty == false ? t!.subject : "(no subject)")
-                .font(MS.headline).foregroundStyle(MS.ink).kerning(-0.3)
+            MarkedText(t?.subject.isEmpty == false ? t!.subject : "(no subject)", find.marks(.subject))
+                .font(MS.headline).kerning(-0.3).foregroundStyle(MS.ink)
                 .lineSpacing(2).mailSelectable()
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
@@ -408,6 +420,7 @@ struct MailThreadCard: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var mail: MailController
     @ObservedObject var vm: ThreadViewModel
+    @ObservedObject var find: ThreadFind
 
     private let labelWidth: CGFloat = 80
 
@@ -460,7 +473,7 @@ struct MailThreadCard: View {
                         refresh(id, title: "Refresh")
                     }
                     .font(MS.small)
-                    Text(s.full).foregroundStyle(MS.ink2).lineSpacing(4).mailSelectable()
+                    MarkedText(s.full, find.marks(.topic)).foregroundStyle(MS.ink2).lineSpacing(4).mailSelectable()
                         .fixedSize(horizontal: false, vertical: true)
                         .transition(.opacity)
                 } else if case .failed(let why) = phase {

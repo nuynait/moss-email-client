@@ -349,7 +349,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     /// belong to the lists until the person clicks a field.
     private func releaseFieldFocus() {
         DispatchQueue.main.async { [weak self] in
-            guard let self, let w = self.window, w.firstResponder is NSTextView, !self.model.mail.searchActive,
+            guard let self, let w = self.window, w.firstResponder is NSTextView, !self.model.find.hasCursor,
                   case .tab = self.model.screen else { return }
             w.makeFirstResponder(nil)
         }

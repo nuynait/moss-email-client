@@ -243,7 +243,7 @@ final class MailMenuController: NSObject, NSMenuItemValidation {
                               MenuCommand(spec: nil, bare: false, applies: { $0.noDialog && $0.mail.accountState == .ready },
                                           run: { $0.hub.openGlobalSearch() })))
             m.addItem(command("Close Global Search", key: "", mods: [],
-                              MenuCommand(spec: nil, bare: false, applies: { $0.hub.globalOpen }, run: { $0.hub.global.close() })))
+                              MenuCommand(spec: nil, bare: false, applies: { $0.hub.globalOpen }, run: { $0.results.close() })))
             m.addItem(.separator())
         }
         m.addItem(command("Back to the List", key: "", mods: [],

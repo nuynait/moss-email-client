@@ -13,6 +13,7 @@ enum MailBodyMode: Hashable { case simple, whole, web }
 struct MailMessageCard: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var vm: ThreadViewModel
+    @ObservedObject var find: ThreadFind
     let index: Int
     let message: StoredMessage
     let me: String
@@ -31,13 +32,14 @@ struct MailMessageCard: View {
         VStack(alignment: .leading, spacing: 0) {
             if isOpen {
                 openHeader
-                MailMessageBody(vm: vm, index: index, message: message, ai: ai, mail: mail)
+                MailMessageBody(vm: vm, find: find, index: index, message: message, ai: ai, mail: mail)
                     .padding(.leading, 54).padding(.trailing, 18).padding(.bottom, 16)
                     .transition(.opacity)
             } else {
                 closedRow
             }
         }
+        .background { if isOpen { OpenMessageProbe(driver: vm.scroller) } }
         // The shadow is the card's shape only, so the text over it is not shadowed (and scrolls cheaply).
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
             .fill(isOpen ? MS.bg : (hovering ? MS.hover : MS.bg))
@@ -56,14 +58,16 @@ struct MailMessageCard: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     if message.isUnread { Circle().fill(MS.btn).frame(width: 7, height: 7) }
-                    Text(name).font(MS.font(13, message.isUnread ? .bold : .semibold)).foregroundStyle(MS.ink).lineLimit(1)
+                    MarkedText(name, find.marks(.sender, message.id)).font(MS.font(13, message.isUnread ? .bold : .semibold)).foregroundStyle(MS.ink).lineLimit(1)
                 }
-                Text(message.snippet.isEmpty ? "(no text)" : message.snippet)
+                Text(line(message.snippet.isEmpty ? "(no text)" : message.snippet))
                     .font(MS.body).foregroundStyle(MS.ink3).lineLimit(1)
                 aiLine
             }
             Spacer(minLength: 8)
             HStack(spacing: 7) {
+                let n = find.hidden(message.id, line: message.snippet)
+                if n > 0 { MatchPill(count: n) }
                 if !message.attachments.isEmpty { Image(systemName: "paperclip").font(MS.font(11)).foregroundStyle(MS.muted) }
                 Text(Format.full(message.date)).font(MS.small).foregroundStyle(MS.muted).lineLimit(1).fixedSize()
             }
@@ -76,10 +80,13 @@ struct MailMessageCard: View {
         .contextMenu { menu }
     }
 
+    /// A closed message's line with the matches it shows.
+    private func line(_ s: String) -> AttributedString { find.found?.finder.marked(s) ?? AttributedString(s) }
+
     /// Under a closed message: its summary's headline in pink, or where its summary is.
     @ViewBuilder private var aiLine: some View {
         if let s = ai.summary {
-            (Text(Image(systemName: "sparkle")).font(MS.font(10, .semibold)) + Text(" " + s.headline))
+            (Text(Image(systemName: "sparkle")).font(MS.font(10, .semibold)) + Text(line(" " + s.headline)))
                 .font(MS.small).foregroundStyle(MS.ai).lineLimit(1)
         } else if ai.writing {
             MSWritingLine(text: "Summarizing this message…").font(MS.small)
@@ -98,7 +105,7 @@ struct MailMessageCard: View {
                 Avatar(name: isMe ? (message.from?.name ?? NSFullUserName()) : name, email: message.from?.email ?? "", size: 30)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text(name).font(MS.font(13, .semibold)).foregroundStyle(MS.ink).lineLimit(1)
+                        MarkedText(name, find.marks(.sender, message.id)).font(MS.font(13, .semibold)).foregroundStyle(MS.ink).lineLimit(1)
                         if let email = message.from?.email, !isMe {
                             Text(email).font(MS.small).foregroundStyle(MS.faint).lineLimit(1).mailSelectable()
                         }
@@ -183,6 +190,7 @@ struct MailMessageCard: View {
 struct MailMessageBody: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var vm: ThreadViewModel
+    @ObservedObject var find: ThreadFind
     let index: Int
     let message: StoredMessage
     let ai: MessageAI
@@ -201,13 +209,16 @@ struct MailMessageBody: View {
         let hidden = hiddenCount(doc)
         let images = doc?.images.count ?? 0
         VStack(alignment: .leading, spacing: 12) {
-            MailMessageSummary(ai: ai)
+            MailMessageSummary(ai: ai, marks: find.marks(.summary, message.id))
             controls(doc: doc, hidden: hidden, images: images)
-            switch mode {
-            case .web: web
-            case .whole: whole(doc)
-            case .simple: simple(doc, hidden: hidden)
+            Group {
+                switch mode {
+                case .web: web
+                case .whole: whole(doc)
+                case .simple: simple(doc, hidden: hidden)
+                }
             }
+            .environment(\.findMarks, find.marks(.body, message.id))
             if !message.attachments.isEmpty { attachments }
             if let busy = vm.busy {
                 HStack(spacing: 7) {
@@ -353,9 +364,11 @@ struct MailMessageBody: View {
                                  threadId: vm.threadId, showImages: vm.inlineImages, allowRemote: vm.remoteImages, mail: mail,
                                  quoted: true, wrapWidth: mailTextWidth - 17)
                 }
+                .environment(\.findMarks, find.quotedMarks(message.id))
             } else {
                 MailRichBody(blocks: doc.blocks, images: doc.images, message: message, threadId: vm.threadId,
                              showImages: vm.inlineImages, allowRemote: vm.remoteImages, mail: mail)
+                    .environment(\.findMarks, doc.quoteStart == nil ? find.marks(.body, message.id) : find.quotedMarks(message.id))
             }
         } else {
             let full = OpenMessage.fullBody(message)
@@ -366,6 +379,7 @@ struct MailMessageBody: View {
                     MailPlainText(text: String(full.dropFirst(visible.count)).trimmingCharacters(in: .newlines),
                                   html: message.htmlBody, quoted: true)
                 }
+                .environment(\.findMarks, find.quotedMarks(message.id))
             } else {
                 MailPlainText(text: full, html: message.htmlBody)
             }
@@ -377,7 +391,7 @@ struct MailMessageBody: View {
         if let html = message.htmlBody {
             Group {
                 if let r = resolvedHTML, r.source == html.hashValue {
-                    HTMLMessageView(html: r.html, remoteImages: vm.remoteImages, height: $htmlHeight, ready: $htmlReady)
+                    HTMLMessageView(id: message.id, html: r.html, remoteImages: vm.remoteImages, height: $htmlHeight, ready: $htmlReady)
                 } else {
                     Color.white
                 }
@@ -508,6 +522,7 @@ struct MailAttachmentChip: View {
 /// On top of an open message: the agent's summary of it, in pink, or where that summary is.
 struct MailMessageSummary: View {
     let ai: MessageAI
+    var marks: FindMarks?
 
     var body: some View {
         if ai.summary != nil || ai.queued || ai.writing || ai.failure != nil {
@@ -519,7 +534,7 @@ struct MailMessageSummary: View {
                     }
                 }
                 if let s = ai.summary {
-                    Text(s.full).font(MS.font(13)).foregroundStyle(MS.ink2).lineSpacing(3)
+                    MarkedText(s.full, marks).font(MS.font(13)).foregroundStyle(MS.ink2).lineSpacing(3)
                         .mailSelectable().fixedSize(horizontal: false, vertical: true)
                 } else if ai.writing {
                     MSWritingLine(text: "The topic's agent is reading this message…").font(MS.font(13))
@@ -585,12 +600,13 @@ struct MailQuoted<Content: View>: View {
 
 /// A text part with its links clickable.
 struct MailPlainText: View {
+    @Environment(\.findMarks) private var marks
     let text: String
     let html: String?
     var quoted = false
 
     var body: some View {
-        Text(MailRichBody.linked(text, html: html))
+        MarkedText(MailRichBody.linked(text, html: html), marks)
             .font(MS.font(14)).foregroundStyle(quoted ? MS.muted : MS.ink2).lineSpacing(5).tint(MS.accent)
             .mailSelectable()
             .fixedSize(horizontal: false, vertical: true)
@@ -601,6 +617,7 @@ struct MailPlainText: View {
 /// The HTML part drawn as text (RichDocument): paragraphs, lists, tables, cards, code and pictures, in the Mail
 /// look's type. Same pieces as the Terminal look's RichBody.
 struct MailRichBody: View {
+    @Environment(\.findMarks) private var marks
     let blocks: [RichBlock]
     let images: [MessageParser.InlineImage]
     let message: StoredMessage
@@ -614,21 +631,35 @@ struct MailRichBody: View {
     var wrapWidth: CGFloat = mailTextWidth
 
     private enum Piece {
-        case flow(AttributedString, [Int])
+        case flow(FlowText, [Int])
         case table([[[RichRun]]], Bool)
         case rule
         case images([Int])
         case hidden([Int])
         case card(RichCard)
         case code([String])
+
+        /// What the find counts in it.
+        var texts: [String] {
+            switch self {
+            case .flow(let f, _): return f.strings
+            case .table(let rows, let header): return RichDocument.texts([.table(rows: rows, header: header)])
+            case .card(let c): return RichDocument.texts(c.blocks[...])
+            case .code(let lines): return [lines.joined(separator: "\n")]
+            case .rule, .images, .hidden: return []
+            }
+        }
     }
 
     var body: some View {
+        let pieces = pieces
+        let found = marks?.split(pieces.count) { pieces[$0].texts }
         VStack(alignment: centered ? .center : .leading, spacing: 10) {
-            ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
+            ForEach(Array(pieces.enumerated()), id: \.offset) { i, piece in
+                let marks = found?[i]
                 switch piece {
                 case .flow(let text, let icons):
-                    MailRichFlow(text: text, icons: icons, images: images, message: message, threadId: threadId,
+                    MailRichFlow(flow: text, marks: marks, icons: icons, images: images, message: message, threadId: threadId,
                                  showImages: showImages, allowRemote: allowRemote, mail: mail, quoted: quoted)
                         .multilineTextAlignment(centered ? .center : .leading)
                 case .hidden(let ids):
@@ -636,17 +667,17 @@ struct MailRichBody: View {
                 case .card(let card):
                     AnyView(MailRichBody(blocks: card.blocks, images: images, message: message, threadId: threadId,
                                          showImages: showImages, allowRemote: allowRemote, mail: mail,
-                                         centered: card.centered, quoted: quoted, wrapWidth: 640 - 32))
+                                         centered: card.centered, quoted: quoted, wrapWidth: 640 - 32).environment(\.findMarks, marks))
                         .padding(.horizontal, 16).padding(.vertical, 12)
                         .frame(maxWidth: 640, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(card.tinted ? MS.card : Color.clear))
                         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(MS.line, lineWidth: 1))
                 case .table(let rows, let header):
-                    MailRichTable(rows: rows, header: header)
+                    MailRichTable(rows: rows, header: header, marks: marks)
                 case .rule:
                     Rectangle().fill(MS.line).frame(height: 1).frame(maxWidth: 520)
                 case .code(let lines):
-                    MailCodeBox(text: lines.joined(separator: "\n"))
+                    MailCodeBox(text: lines.joined(separator: "\n"), marks: marks)
                 case .images(let ids):
                     HStack(alignment: .top, spacing: 8) {
                         ForEach(ids, id: \.self) { i in
@@ -686,17 +717,17 @@ struct MailRichBody: View {
     /// Text, list and blank blocks run together into one text; the rest stand alone (as RichBody does).
     private func makePieces() -> [Piece] {
         var out: [Piece] = []
-        var flow = AttributedString()
+        var flow = FlowText()
         var icons: [Int] = []
         var lines = 0
         func endFlow() {
-            while flow.characters.last == "\n" { flow.characters.removeLast() }
-            if !flow.characters.isEmpty { out.append(.flow(flow, icons)) }
-            flow = AttributedString()
+            flow.trim()
+            if !flow.isEmpty { out.append(.flow(flow, icons)) }
+            flow = FlowText()
             icons = []
             lines = 0
         }
-        func newline() { if lines > 0 { flow += AttributedString("\n") }; lines += 1 }
+        func newline() { if lines > 0 { flow.add(AttributedString("\n"), find: false) }; lines += 1 }
         // Two long lines with no blank between read as one block: a blank goes between.
         let columns = max(20, Int(wrapWidth / 7.2))
         var lastLength: Int?
@@ -706,7 +737,7 @@ struct MailRichBody: View {
                 let length = runs.filter { $0.image == nil }.reduce(0) { $0 + $1.text.count }
                 if let last = lastLength, last > columns || length > columns, !centered { newline() }
                 newline()
-                flow += Self.attributed(runs)
+                flow.add(Self.attributed(runs), find: true)
                 lastLength = length
                 icons += runs.compactMap(\.image)
             case .bullet(let level, let marker, let runs):
@@ -714,12 +745,12 @@ struct MailRichBody: View {
                 lastLength = nil
                 var m = AttributedString(String(repeating: "      ", count: level) + "  " + marker + "  ")
                 m.foregroundColor = MS.muted
-                flow += m
-                flow += Self.attributed(runs)
+                flow.add(m, find: false)
+                flow.add(Self.attributed(runs), find: true)
                 icons += runs.compactMap(\.image)
             case .blank:
                 lastLength = nil
-                if lines > 0, !flow.characters.isEmpty, flow.characters.last != "\n" { newline() }
+                if lines > 0, !flow.isEmpty, flow.text.characters.last != "\n" { newline() }
             case .table(let rows, let header):
                 lastLength = nil
                 endFlow(); out.append(.table(rows, header))
@@ -808,7 +839,8 @@ struct MailRichBody: View {
 
 /// One flowing text; with pictures shown, its icons (logos, social links) are drawn in the line on a light chip.
 struct MailRichFlow: View {
-    let text: AttributedString
+    let flow: FlowText
+    let marks: FindMarks?
     let icons: [Int]
     let images: [MessageParser.InlineImage]
     let message: StoredMessage
@@ -820,23 +852,25 @@ struct MailRichFlow: View {
     @State private var loaded: [Int: NSImage] = [:]
 
     var body: some View {
-        textView
+        let m = marks?.mark(flow)
+        draw(m?.text ?? flow.text)
+            .findAnchor(m?.hasCurrent == true ? marks : nil)
             .font(MS.font(14)).foregroundStyle(quoted ? MS.muted : MS.ink2).lineSpacing(5).tint(MS.accent)
             .mailSelectable()
             .fixedSize(horizontal: false, vertical: true)
             .task(id: "\(message.id)|\(allowRemote)|\(showImages)|\(icons)") { await loadIcons() }
     }
 
-    private var textView: Text {
-        guard !icons.isEmpty else { return Text(text) }
+    private func draw(_ text: AttributedString) -> Text {
+        guard !icons.isEmpty else { return Text(found: text) }
         let parts = String(text.characters).components(separatedBy: "\u{FFFC}")
-        guard showImages, parts.count == icons.count + 1 else { return Text(stripped) }
+        guard showImages, parts.count == icons.count + 1 else { return Text(found: stripped(text)) }
         // Split the attributed text at the icon slots, keeping each part's styles.
         var result = Text("")
         var start = text.startIndex
         for (k, part) in parts.enumerated() {
             let end = text.characters.index(start, offsetBy: part.count)
-            result = result + Text(AttributedString(text[start..<end]))
+            result = result + Text(found: AttributedString(text[start..<end]))
             if k < icons.count {
                 if let chip = loaded[icons[k]] {
                     result = result + Text(Image(nsImage: chip)).baselineOffset(-4)
@@ -847,7 +881,7 @@ struct MailRichFlow: View {
         return result
     }
 
-    private var stripped: AttributedString {
+    private func stripped(_ text: AttributedString) -> AttributedString {
         var result = text
         while let slot = result.range(of: "\u{FFFC}") { result.removeSubrange(slot) }
         return result
@@ -957,6 +991,7 @@ struct MailHiddenImages: View {
 struct MailRichTable: View {
     let rows: [[[RichRun]]]
     let header: Bool
+    var marks: FindMarks?
 
     /// A wide table scrolls sideways inside the text column, as code does, instead of widening the message card.
     var body: some View {
@@ -965,12 +1000,16 @@ struct MailRichTable: View {
     }
 
     private var grid: some View {
-        Grid(alignment: .topLeading, horizontalSpacing: 1, verticalSpacing: 1) {
+        // A cell after a cell, as they are counted.
+        let starts = rows.reduce(into: [0]) { $0.append($0.last! + $1.count) }
+        let cells = rows.flatMap { $0 }
+        let found = marks?.split(cells.count) { RichDocument.texts([.text(cells[$0])]) }
+        return Grid(alignment: .topLeading, horizontalSpacing: 1, verticalSpacing: 1) {
             ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
                 GridRow {
-                    ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                    ForEach(Array(row.enumerated()), id: \.offset) { c, cell in
                         let head = header && r == 0
-                        Text(MailRichBody.attributed(cell, size: 13))
+                        MarkedText(MailRichBody.attributed(cell, size: 13), found?[starts[r] + c])
                             .font(MS.font(13, head ? .semibold : .regular))
                             .foregroundStyle(head ? MS.ink : MS.ink2)
                             .tint(MS.accent)
@@ -1012,10 +1051,11 @@ struct MailCellWidth: ViewModifier {
 /// Preformatted text: lines as written, scrolling sideways when long.
 struct MailCodeBox: View {
     let text: String
+    var marks: FindMarks?
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            Text(text.isEmpty ? " " : text).font(MS.mono(12.5)).foregroundStyle(MS.ink2).lineSpacing(3)
+            MarkedText(text.isEmpty ? " " : text, marks).font(MS.mono(12.5)).foregroundStyle(MS.ink2).lineSpacing(3)
                 .fixedSize().mailSelectable()
                 .padding(.horizontal, 12).padding(.vertical, 10)
         }

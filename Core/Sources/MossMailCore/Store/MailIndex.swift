@@ -272,7 +272,9 @@ public final class MailIndex: @unchecked Sendable {
             let all = Self.bytes(st, 2)
             let body = UnsafeBufferPointer(rebasing: all[..<(QuoteSplitter.cut(in: all) ?? all.count)])
             if let first = finder.first(in: body)?.lowerBound {
-                out[Self.text(st, 0)] = Passage(text: Passage.around(first, in: body), from: Passage.name(Self.text(st, 1)))
+                let sender = Self.text(st, 1)
+                out[Self.text(st, 0)] = Passage(text: Passage.around(first, in: body), from: Passage.name(sender),
+                                                email: sender.split(separator: " ").last.map(String.init) ?? "")
             }
             return !stop()
         }
@@ -283,6 +285,7 @@ public final class MailIndex: @unchecked Sendable {
         public let text: String
         /// The writer's name, or the address when there is none.
         public let from: String
+        public let email: String
 
         /// The words around a place, on one line: from the beginning of its sentence when that is near.
         static func around(_ at: Int, in b: UnsafeBufferPointer<UInt8>) -> String {

@@ -36,6 +36,7 @@ struct LinkList: View {
     @EnvironmentObject private var mail: MailController
     /// Redraws when the selection moves (mail.selectedId lives there, not in the mail's own changes).
     @EnvironmentObject private var selection: ListSelection
+    @EnvironmentObject private var found: ListFind
 
     var body: some View {
         let items = model.linkItems()
@@ -51,7 +52,8 @@ struct LinkList: View {
                                       status: model.isTracked(row.id) ? model.tracking.state(row.id) : nil,
                                       summary: model.summaries.summary(row.id), phase: nil, session: nil,
                                       groupCount: model.groups.group(row.id)?.threadIds.count,
-                                      linkMark: mark, child: item.role == .child)
+                                      linkMark: mark, child: item.role == .child,
+                                      find: found.row(row.id, current: row.id == mail.selectedId))
                             .id(row.id)
                             .onTapGesture { mail.selectedId = row.id }
                         if item.role == .anchor || (item.role == .child && items.firstIndex(where: { $0.id == item.id }).map { $0 + 1 < items.count && items[$0 + 1].role == .other } == true) {
@@ -81,6 +83,7 @@ struct GroupView: View {
     @EnvironmentObject private var model: AppModel
     @StateObject private var tail = ScrollTail()
     @EnvironmentObject private var mail: MailController
+    @EnvironmentObject private var found: ListFind
     let state: GroupViewState
 
     var body: some View {
@@ -98,7 +101,8 @@ struct GroupView: View {
                             ThreadRowView(row: row, selected: i == sel, tracked: mail.isTracked(row),
                                           pending: mail.pendingIds.contains(row.id), me: mail.account?.email ?? "",
                                           status: mail.isTracked(row) ? model.tracking.state(row.id) : nil,
-                                          summary: model.summaries.summary(row.id), phase: nil, session: nil)
+                                          summary: model.summaries.summary(row.id), phase: nil, session: nil,
+                                          find: found.row(row.id, current: i == sel))
                                 .id(row.id)
                                 .onTapGesture { model.groupView?.row = i }
                                 .onTapGesture(count: 2) { model.openThread(row.id) }

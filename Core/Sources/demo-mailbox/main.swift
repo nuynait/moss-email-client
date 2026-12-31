@@ -3,12 +3,13 @@ import MossMailCore
 
 // Makes a data folder with a made-up mailbox, for screenshots (README, the guide) and hands-on tests: no real person,
 // company or email is in it. Never part of the app.
-//   swift run demo-mailbox <empty folder> [--two] [--asks]
+//   swift run demo-mailbox <empty folder> [--two] [--asks] [--long]
 //     --two: a second, personal account    --asks: with it, agents that ask to send an email from both
+//     --long: a topic of nine long, formatted emails with tables, code and quoted history, for the find (`counter`)
 // Everything is dated relative to now, so the lists always look like today.
 
 let args = CommandLine.arguments
-guard args.count >= 2, args.dropFirst(2).allSatisfy({ ["--two", "--asks"].contains($0) }) else { print("usage: demo-mailbox <empty folder> [--two] [--asks]"); exit(64) }
+guard args.count >= 2, args.dropFirst(2).allSatisfy({ ["--two", "--asks", "--long"].contains($0) }) else { print("usage: demo-mailbox <empty folder> [--two] [--asks] [--long]"); exit(64) }
 let folder = DataFolder(path: args[1])
 try FileManager.default.createDirectory(atPath: folder.path, withIntermediateDirectories: true)
 _ = try folder.initialize(by: "demo-mailbox")
@@ -275,6 +276,41 @@ for i in 0..<18 {
     try thread(subjects[i % 6] + (i >= 6 ? " (\(i / 6 + 1))" : ""), labels: [], [
         Mail(from: who[i % 6], to: [me], hoursAgo: 80 + Double(i) * 29, text: "Hello Robin,\n\nplease find the details below. Nothing to do on your side.\n\nBest regards"),
     ])
+}
+
+// MARK: a long topic
+
+if args.contains("--long") {
+    let filler = ["The walls are painted on Monday, and the floor gets two days to dry before anybody walks on it.",
+                  "The electrician needs the final plan for the lamps over the tables, with the heights.",
+                  "Water and waste are on the left side; moving them would cost a week.",
+                  "The shelves for the bags are made of the same oak as the tables, and the lower one is deep enough for the grinders."]
+    /// What was written, with the emails before it quoted under it.
+    func body(_ n: Int, _ quoted: String) -> String {
+        var h = "<div style=\"display:none\">hidden counter preheader</div><p>Hi Robin,</p>"
+        for k in 0..<(3 + n % 3) { h += "<p>\(filler[(n + k) % 4])</p>" }
+        switch n {
+        case 1: h += "<p>The new <b>coun</b>ter is 3.40 m long. The <b>counter</b> top comes in two pieces:</p><ul><li>Counter, left: 1.90 m</li><li>Counter, right: 1.50 m</li></ul>"
+        case 3: h += "<table border=1><tr><th>Part</th><th>Size</th><th>Price</th></tr><tr><td>Counter top</td><td>3.40 m</td><td>€ 2,900</td></tr><tr><td>Lamps</td><td>6</td><td>€ 540</td></tr><tr><td>Shelf</td><td>2.10 m, next to the counter</td><td>€ 760</td></tr></table>"
+        case 5: h += "<pre>room:\n  counter: 3.40\n  tables: 9\n  a very long line that says where the counter stands, measured from the door on the street side to the first table at the window: 2.85</pre>"
+        case 6: h += "<div style=\"background:#f4efe6;border:1px solid #ddd;padding:16px\"><p>Agreed on the phone: the counter comes on Thursday.</p></div>"
+        case 8: h += "<p>One last thing about the coun\u{00AD}ter: the <a href=\"https://oak.example/counter\">counter drawing</a> is final.</p>"
+        default: break
+        }
+        for k in 0..<(2 + n % 2) { h += "<p>\(filler[(n + k + 2) % 4])</p>" }
+        return h + "<p>Best,<br>Lena</p>" + quoted
+    }
+    var quoted = "", mails: [Mail] = []
+    for n in 0..<9 {
+        let own = body(n, "")
+        // One earlier email isn't in the topic itself: it is only quoted.
+        let old = n == 7 ? "<div class=gmail_quote><div>On Mon, 14 Dec 2026 at 09:12, Omar Haddad wrote:</div><blockquote><p>Forwarding what the carpenter said: the counter can be 20 cm shorter.</p></blockquote></div>" : quoted
+        let html = "<html><body>" + own + old + "</body></html>"
+        mails.append(Mail(from: n % 3 == 2 ? me : "Lena Fischer <lena@fischerandoak.example>", to: [n % 3 == 2 ? "Lena Fischer <lena@fischerandoak.example>" : me],
+                          hoursAgo: 60 - Double(n) * 7, text: MessageParser.plainText(fromHTML: html), html: html))
+        quoted = "<div class=gmail_quote><div>On Tue, \(15 + n) Dec 2026 at 10:3\(n), Lena Fischer wrote:</div><blockquote>\(own)\(quoted)</blockquote></div>"
+    }
+    try thread("Café fit-out: the whole plan", labels: ["INBOX"], mails)
 }
 
 // MARK: Gmail's side (DemoGmail): filters that skip the inbox, and the mail they keep off this Mac

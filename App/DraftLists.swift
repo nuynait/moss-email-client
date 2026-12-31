@@ -342,6 +342,7 @@ struct CodeBox: View {
     let language: String?
     let text: String
     var size: CGFloat = 12.5
+    var marks: FindMarks?
 
     static let fill = Color(hex: 0x101814)
     static let stroke = Color(hex: 0x24382F)
@@ -350,7 +351,7 @@ struct CodeBox: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(text.isEmpty ? " " : text).font(Theme.mono(size)).foregroundStyle(Self.ink).lineSpacing(3)
+                MarkedText(text.isEmpty ? " " : text, marks).font(Theme.mono(size)).foregroundStyle(Self.ink).lineSpacing(3)
                     .fixedSize().textSelection(.enabled)
                     .padding(.horizontal, 12).padding(.vertical, 9)
             }

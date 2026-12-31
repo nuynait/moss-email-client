@@ -1629,28 +1629,14 @@ status now (stored as `reply-owed`; old `needs-reply` records read as it).
 
 ## 27. Search keys (user rules, 2026-12-10)
 
-- **This Mac** (`/` in a list): typing filters as soon as it pauses (0.15 s;
-  a search per key held the main thread and keys queued up). That search runs
-  off the main thread and its results are dropped if a newer search or `esc`
-  came first; `↩` runs it at once (on the main thread, so the list is
-  final) and leaves the field with the results listed; `/` again puts the cursor back in the field to
-  change the words; `⇧↩` searches all of Gmail for them; `esc` clears.
-- **All of Gmail** (`8:search`): the query is an editable field in the
-  header. `/` focuses it; `↩` searches this Mac for the words (back in the
-  last list tab), `⇧↩` searches Gmail again; `esc` in the field puts the last
-  query back.
-- **This Mac first** (user rule, 2026-12-23): searching the mail on this Mac
-  is the usual search and the default everywhere (`↩`, the filled button);
-  all of Gmail is the fallback for what isn't here (`⇧↩`, a second button,
-  and a "Not here? Search all of Gmail" row ending the local results). Buttons
-  show their key. `8:search` opens as "Search your mail" with a two-line key
-  legend; Gmail's results say "in all of Gmail" and split into All · Already
-  on this Mac · Only in Gmail (`v`).
-- **One search at a time**: `↩` or `⇧↩` stops a Gmail search still running
-  at once (that search shows "stopped by a newer search" in the history).
-- **Stop** (`.` on `8:search`): ends the running Gmail search. A red bar
-  "STOPPED BY YOU" tops the results; what was found so far stays, so a search
-  can be cut short once the thread is there.
+The keys are in §47 now, which replaced the ones that stood here. Still true:
+
+- **This Mac first** (user rule, 2026-12-23): searching the mail on this Mac is the usual search (`↩`); all of Gmail is for
+  what isn't here (`⇧↩`, and a "Not here? Search all of Gmail" row ending the local results). Gmail's results say "in all of
+  Gmail" and split into All · Already on this Mac · Only in Gmail (`v`).
+- **One search at a time**: `↩` or `⇧↩` stops a Gmail search still running at once.
+- **Stop** (`.` on `8:search`): ends the running Gmail search; what was found so far stays, so a search can be cut short once
+  the email is there.
 
 ## 28. Inline images and `o` (user rules, 2026-12-10)
 
@@ -2488,3 +2474,6 @@ back; the words stay. This replaces §27, the search of §23.1 and the global se
 - **Speed.** Looking inside the emails reads the index with a connection of its own, off the main thread (a word in 2,500 emails:
   0.03 to 0.05 s), and a newer key stops an older look. The web page view of an email is marked by the app's own script with
   CSS highlights in a separate world; the page isn't changed, and its scripts stay off.
+- **Switching an email between text and web page** keeps the person at the match, or, without a search, goes back to the top of that
+  email when they were further down (the shorter text has nothing at the old place, and the page stayed empty).
+- **Testing**: `demo-mailbox <folder> --long` adds a topic of nine long emails with tables, code and quoted history (`counter`).

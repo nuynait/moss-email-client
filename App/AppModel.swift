@@ -73,7 +73,12 @@ final class AppModel: ObservableObject {
     @Published var finishedKind: TrackStatus = .done
 
     @Published var screen: Screen = .tab(1) {
-        didSet { if screen != oldValue { AppLog.info("screen", screen.logName) } }
+        didSet {
+            guard screen != oldValue else { return }
+            AppLog.info("screen", screen.logName)
+            // An email opened from the results is closed: the search is as it was.
+            if case .tab(8) = screen, find.behind != nil { find.comeBack(results.current?.query ?? "") }
+        }
     }
     @Published var showHelp = false
     /// The help page's search and key lookup (DESIGN.md §40).
@@ -243,7 +248,7 @@ final class AppModel: ObservableObject {
     @Published var lastError: String?
     @Published private(set) var settings: AppSettings
     @Published var imagePreview: InlineImagePreview?
-    @Published private(set) var threadVM: ThreadViewModel? {
+    @Published var threadVM: ThreadViewModel? {
         didSet { imagePreview = nil }
     }
     /// Mail look: the selected row's thread, shown in full beside the list while the list has the keys
@@ -267,7 +272,7 @@ final class AppModel: ObservableObject {
     private var peekQueued = false
     /// Counts `openThread` calls: a click in the list that opened a row is not also a click that leaves the thread.
     private(set) var openCount = 0
-    @Published private(set) var compose: ComposeModel?
+    @Published var compose: ComposeModel?
     @Published var confirm: SendConfirm?
     @Published var deleteDraft: DraftRecord?
     /// `4:drafts` in display order (sections, then topics, newest first): `draftsRow` indexes it.
@@ -304,6 +309,22 @@ final class AppModel: ObservableObject {
     var lastListTab = 1
     /// The open thread was opened from the global search.
     var foundFrom: FoundFrom?
+    /// `⌘F` and `/` (DESIGN.md §47).
+    let find = PageFind()
+    var findQueued = false
+    /// The linked topic a search went into.
+    var findTopic: String?
+    /// The words the results on screen are for.
+    var findTyped: String?
+    /// The Search tab.
+    var results: MailResults { hub.globalOpen ? hub.global : ownResults }
+    private(set) lazy var ownResults: MailResults = {
+        let r = MailResults { [weak self] in self.map { [$0] } ?? [] }
+        r.onOpen = { [weak self] _, result in self?.openResult(result) }
+        r.onClose = { [weak self] in self?.closedResults() }
+        r.objectWillChange.sink { [weak self] _ in self?.queueFind() }.store(in: &forwards)
+        return r
+    }()
 
     let dataFolder: DataFolderMonitor
     let mail: MailController
@@ -405,6 +426,14 @@ final class AppModel: ObservableObject {
         $screen.sink { [weak self] _ in self?.queuePeek() }.store(in: &forwards)
         look.$showList.sink { [weak self] _ in self?.queuePeek() }.store(in: &forwards)
         look.$look.sink { [weak self] _ in self?.queuePeek() }.store(in: &forwards)
+        // The search follows its words, the screen and the rows.
+        for change in [find.$text.map { _ in }.eraseToAnyPublisher(), find.$mode.map { _ in }.eraseToAnyPublisher(),
+                       find.$isOpen.map { _ in }.eraseToAnyPublisher(), $screen.map { _ in }.eraseToAnyPublisher(),
+                       $groupView.map { $0?.gid }.removeDuplicates().map { _ in }.eraseToAnyPublisher(), $link.map { _ in }.eraseToAnyPublisher(),
+                       $draftList.map { _ in }.eraseToAnyPublisher(), mail.$rows.map { _ in }.eraseToAnyPublisher(),
+                       mail.$hidden.map { _ in }.eraseToAnyPublisher()] {
+            change.sink { [weak self] _ in if let self, self.find.isOpen || self.find.list.found != nil { self.queueFind() } }.store(in: &forwards)
+        }
         tracking.onRefresh = { [weak self] in
             guard let self else { return }
             self.summaries.autoSummarize(self.tracking)
@@ -660,11 +689,12 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.selectEdge(last: edge == "last") }
         }
         if let q = d.string(forKey: "startSearch") {
-            mail.localQuery = q
-            runGmailSearch()
+            goTab(8)
+            find.text = q
+            enterFind(gmail: true)
             // Tests: -testStopSearch <seconds> presses `.` after that long.
             let after = d.double(forKey: "testStopSearch")
-            if after > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + after) { [weak self] in self?.mail.gmailSearch.stop() } }
+            if after > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + after) { [weak self] in self?.results.stop() } }
         }
         // Screenshots: -testScroll center|top|bottom runs zz / zt / zb 4 s after launch (with -testEdge last etc.).
         if let place = ["center": ScrollPlace.center, "top": .top, "bottom": .bottom][d.string(forKey: "testScroll") ?? ""] {
@@ -672,30 +702,6 @@ final class AppModel: ObservableObject {
                 guard let self else { return }
                 self.scrollCommand = ScrollCommand(place: place, tick: self.scrollCommand.tick + 1)
             }
-        }
-        // Tests: -testSearchRefocus <words> presses / , types the words, ↩, then / again, ↩, opens the selected
-        // thread and goes back; with -testScrollLog <file> it writes whether the cursor is in the search field.
-        if let words = d.string(forKey: "testSearchRefocus") {
-            func press(_ chars: String, code: UInt16) {
-                guard let w = NSApp.windows.first(where: { $0.identifier?.rawValue == "main" }),
-                      let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                               windowNumber: w.windowNumber, context: nil, characters: chars,
-                                               charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)
-                else { return }
-                _ = handle(e, inText: w.firstResponder is NSTextView)
-            }
-            func inField(_ step: String) {
-                let w = NSApp.windows.first { $0.identifier?.rawValue == "main" }
-                ScrollTail.testLog("\(step): cursor in field \(w?.firstResponder is NSTextView)")
-            }
-            let steps: [(Double, () -> Void)] = [
-                (3, { press("/", code: 44) }), (4, { inField("after /") ; self.mail.localQuery = words }),
-                (5, { press("\r", code: 36) }), (6, { inField("after return") ; press("j", code: 38) }),
-                (7, { press("/", code: 44) }), (8, { inField("after / again") ; press("\r", code: 36) }),
-                (9, { press("\r", code: 36) }), (10, { inField("in a thread") ; press("\u{1b}", code: 53) }),
-                (11, { inField("back in the list (should be false)") }),
-            ]
-            for (t, step) in steps { DispatchQueue.main.asyncAfter(deadline: .now() + t) { step() } }
         }
         // Screenshots: -testMark <n> marks the first n rows (x); -testMarkAction archive then asks e's question.
         let markCount = d.integer(forKey: "testMark")
@@ -805,6 +811,7 @@ final class AppModel: ObservableObject {
 
     /// The `KeySection` id of what is on screen now.
     var helpContext: String {
+        if find.isOpen, find.mode == .page { return "find" }
         if imagePreview != nil { return "imagePreview" }
         if let id = mailHelpContext { return id }
         switch screen {
@@ -834,8 +841,7 @@ final class AppModel: ObservableObject {
             }
             if agentStep { return "agentAccess" }
             if link != nil { return "link" }
-            if n == 8, hub.globalOpen { return "globalSearch" }
-            if n == 8 || mail.searchActive { return "searchTab" }
+            if n == 8 { return "searchTab" }
             if !mail.marked.isEmpty, Self.mailbox(forTab: n) != nil { return "marked" }
             if groupView != nil { return "topicList" }
             if n == 4 { return "draftsTab" }
@@ -874,7 +880,7 @@ final class AppModel: ObservableObject {
         if send.isHolding { return ("SENDING", Theme.amber) }
         if case .thread = screen { return ("THREAD", Theme.amber) }
         if case .tab(let n) = screen {
-            if n == 8 || mail.searchActive { return ("SEARCH", Theme.amber) }
+            if n == 8 { return ("SEARCH", Theme.amber) }
             // A list of email topics reads TOPIC (THREAD inside one); a parent topic's list (`o`) reads SUBTOPIC.
             if Self.mailbox(forTab: n) != nil { return (groupView != nil ? "SUBTOPIC" : "TOPIC", Theme.amber) }
             return (Self.tabNames[n - 1].uppercased(), Theme.amber)
@@ -966,7 +972,7 @@ final class AppModel: ObservableObject {
     }
 
     private func goTabNow(_ n: Int) {
-        if mail.searchActive && n != currentTab { mail.endLocalSearch() }
+        if screen != .tab(n) { leaveFind() }
         if Self.mailbox(forTab: n) != nil { lastListTab = n }
         if currentTab != n { mail.marked = [] }
         screen = .tab(n)
@@ -976,6 +982,8 @@ final class AppModel: ObservableObject {
         filterTab = n
         mail.rowFilter = rowFilter(forTab: n)
         if let box = Self.mailbox(forTab: n), mail.mailbox != box || filterChanged { mail.show(box) }
+        // Nothing searched yet: the cursor is in the box.
+        if n == 8, results.current == nil { find.open(.mail, home: .results) }
     }
 
     private var filterTab = 1
@@ -1026,6 +1034,8 @@ final class AppModel: ObservableObject {
             HTMLWeb.prepare(in: NSApp.windows.first { $0.identifier?.rawValue == "main" })
         }
         guard vm.thread != nil else { mail.notice = "this thread is not on this Mac"; return }
+        // The search of the list goes along into its email.
+        if find.isOpen, find.mode == .page { find.blur(); find.entered = true }
         threadVM = vm
         screen = .thread(id, returnTo: currentTab)
         // Reading marks it read (a user action, DESIGN.md §23.5).
@@ -1105,6 +1115,7 @@ final class AppModel: ObservableObject {
             if let doc, let last = msgs.last { RichCache.put(last.id, doc) }
             let vm = self.peekVM?.threadId == id ? self.peekVM! : ThreadViewModel(threadId: id, returnTab: self.currentTab)
             vm.apply(t, msgs)
+            if self.find.isOpen { self.queueFind() }
             self.peekRowDate = self.mail.rows.first { $0.id == id }?.lastDate
             if self.peekVM !== vm { self.peekVM = vm }
         }
@@ -1578,6 +1589,12 @@ final class AppModel: ObservableObject {
             return true
         }
 
+        // The search on this page (DESIGN.md §47); `/` where nothing is typed.
+        if flags == [.command], chars.lowercased() == "f", !isSettingsScreen, noDialog {
+            openFind()
+            return true
+        }
+
         // The draft list (⌘O) and the version list (⌘Y) take every key while open.
         if let v = versionsView { handleVersions(v, chars: chars, isEscape: isEscape, isReturn: isReturn); return true }
         if let p = draftPicker { handleDraftPicker(p, chars: chars, isEscape: isEscape, isReturn: isReturn); return true }
@@ -1610,10 +1627,6 @@ final class AppModel: ObservableObject {
             case ("]", false):
                 if case .settings = screen { stepSettingsTab(1); return true }
             default: break
-            }
-            if isReturn, mail.searchActive, !shifted {
-                mail.notice = "the app agent arrives with sessions (phase 6) · ⇧↩ searches all of Gmail now"
-                return true
             }
             return false
         }
@@ -1698,38 +1711,7 @@ final class AppModel: ObservableObject {
             return true
         }
 
-        // The local search field.
-        if mail.searchActive && inText {
-            if isEscape { mail.endLocalSearch(); return true }
-            if isReturn && flags == .shift { runGmailSearch(); return true }
-            if isReturn {
-                mail.flushLocalSearch()
-                mail.gmailSearch.stop(.newSearch); mail.searchBlurTick += 1; NSApp.keyWindow?.makeFirstResponder(nil); return true
-            }
-            return false
-        }
-        // The `8:search` query field.
-        if case .tab(8) = screen, inText {
-            let s = mail.gmailSearch
-            if hub.globalOpen {
-                let g = hub.global
-                if isEscape { g.draft = g.current?.query ?? g.draft }
-                if isReturn { g.run(g.draft, in: flags == .shift ? .gmail : .mac) }
-                guard isEscape || isReturn else { return false }
-                g.blurTick += 1
-                NSApp.keyWindow?.makeFirstResponder(nil)
-                return true
-            }
-            if isEscape { s.draft = s.current?.query ?? s.draft; s.blurTick += 1; NSApp.keyWindow?.makeFirstResponder(nil); return true }
-            if isReturn && flags == .shift {
-                s.run(s.draft)
-                s.blurTick += 1
-                NSApp.keyWindow?.makeFirstResponder(nil)
-                return true
-            }
-            if isReturn { searchThisMac(s.draft); return true }
-            return false
-        }
+        if let r = findKeys(chars: chars, keyCode: event.keyCode, flags: flags, isReturn: isReturn, inText: inText, inEditor: inEditor) { return r }
         // A signature's name or text in Settings → Signatures: esc leaves the field (kept); ↩ in the name goes on
         // to the text.
         if case .settings = screen, signatureEditing != nil, inText {
@@ -1827,8 +1809,8 @@ final class AppModel: ObservableObject {
         // The Session Center (7) and the grouped search results (8) (MailSessions.swift, MailSearch.swift).
         if flags.subtracting(.shift).isEmpty, !isEscape {
             if case .tab(7) = screen, let r = handleMailSessionsTab(chars: chars, keyCode: event.keyCode, isReturn: isReturn) { return r }
-            if case .tab(8) = screen, hub.globalOpen, let r = hub.global.handle(chars: chars, keyCode: event.keyCode, isReturn: isReturn, pending: goPending || zPending) { return r }
-            if case .tab(8) = screen, !hub.globalOpen, let r = handleMailSearchTab(chars: chars, keyCode: event.keyCode) { return r }
+            if case .tab(8) = screen, !goPending, !zPending,
+               let r = handleResults(chars: chars, keyCode: event.keyCode, isReturn: isReturn, shift: flags.contains(.shift)) { return r }
         }
 
         if goPending {
@@ -1872,11 +1854,10 @@ final class AppModel: ObservableObject {
 
         if case .tab(4) = screen { return handleDraftsTab(chars: chars, isReturn: isReturn) }
         if case .thread = screen, let vm = threadVM { return handleThread(vm, chars: chars, shift: flags.contains(.shift), isReturn: isReturn) }
-        if case .tab(8) = screen { return handleSearchTab(chars: chars, isReturn: isReturn) }
-
         // Tab switching and the list.
         if let n = Int(chars), (1...9).contains(n), flags.isEmpty { goTab(n); return true }
         if chars == "g" && flags.isEmpty { goPending = true; return true }
+        if chars == "c", flags.isEmpty, case .tab(8) = screen { composeNew(); return true }
         guard case .tab(let n) = screen, Self.mailbox(forTab: n) != nil else { return false }
         let shift = flags.contains(.shift)
         if let g = groupView { return handleGroupView(g, chars: chars, shift: shift, isReturn: isReturn) }
@@ -1921,13 +1902,11 @@ final class AppModel: ObservableObject {
         case ("u", true): mail.setUnread(true)
         case ("i", true): if let id = mail.selectedId, ThreadGroup.isGroupId(id) { markTopicRead(id) } else { mail.setUnread(false) }
         case ("e", true): filterSender()
-        case ("/", false): if mail.searchActive { mail.searchFocusTick += 1 } else { mail.searchFocusOnAppear = true; mail.searchActive = true }
         case ("c", false): composeNew()
         case ("r", false), ("r", true):
             if let id = mail.selectedId, let m = latestMessage(id) { answer(m, all: shift) }
         case ("f", false):
             if n != 6 { mail.notice = "f shows filtered-out mail in 6:all and 8:search" }
-            else if mail.searchActive { mail.notice = "clear the search first (esc)" }
             else { mail.filtered.toggle() }
         case ("s", false): mail.notice = laterNotice("s")
         default:
@@ -2005,8 +1984,7 @@ final class AppModel: ObservableObject {
         if link != nil { let items = linkItems(); mail.selectedId = last ? items.last?.id : items.first?.id; return }
         switch n {
         case 4: draftsRow = last ? max(0, draftList.count - 1) : 0
-        case 8 where hub.globalOpen: hub.global.select(last ? hub.global.keys.last : hub.global.keys.first)
-        case 8: mail.gmailSearch.selectEdge(last: last)
+        case 8: results.selectEdge(last: last)
         default: if Self.mailbox(forTab: n) != nil { mail.selectEdge(last: last) }
         }
     }
@@ -2036,32 +2014,13 @@ final class AppModel: ObservableObject {
             return true
         }
         if case .thread = screen { closeThread(); return true }
-        if mail.searchActive { mail.endLocalSearch(); return true }
         if let g = groupView, case .tab = screen { groupView = nil; mail.selectedId = g.gid; return true }
         if link != nil, case .tab = screen { link = nil; mail.notice = "linking cancelled · nothing changed"; return true }
-        if case .tab(8) = screen { goTab(lastListTab); return true }
+        if case .tab(8) = screen {
+            if find.back != nil { backFromMail() } else { goTab(lastListTab) }
+            return true
+        }
         return false
-    }
-
-    /// `↩` in the `8:search` field: the same words on this Mac, in the last list tab; a Gmail search still
-    /// running stops.
-    func searchThisMac(_ query: String) {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return }
-        mail.gmailSearch.stop(.newSearch)
-        NSApp.keyWindow?.makeFirstResponder(nil)
-        goTab(lastListTab)
-        mail.localQuery = q
-        mail.searchActive = true
-        mail.runLocalSearch()
-    }
-
-    func runGmailSearch() {
-        let q = mail.localQuery
-        guard !q.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        if hub.globalOpen { hub.global.run(q, in: .gmail) } else { mail.gmailSearch.run(q) }
-        mail.endLocalSearch()
-        goTab(8)
     }
 
     // MARK: tracking status and summaries (DESIGN.md §26)
@@ -2418,39 +2377,6 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func handleSearchTab(chars: String, isReturn: Bool) -> Bool {
-        let s = mail.gmailSearch
-        if let n = Int(chars), (1...9).contains(n) { goTab(n); return true }
-        if hub.globalOpen {
-            guard chars == "g" else { return false }
-            goPending = true
-            return true
-        }
-        switch chars {
-        case "j": s.move(1)
-        case "k": s.move(-1)
-        case "[": s.step(1)
-        case "]": s.step(-1)
-        case "x": s.toggleMark()
-        case "f": if !s.toggleFiltered() { mail.notice = "no Gmail filter has skip download on" }
-        case "D": s.download(s.marked.isEmpty ? [s.selectedId].compactMap { $0 } : Array(s.marked))
-        case "g": goPending = true
-        case "G": selectEdge(last: true)
-        case "/": s.focusTick += 1
-        case ".": if s.isRunning { s.stop() }
-        default:
-            if isReturn, let r = s.selected {
-                switch r.state {
-                case .onThisMac, .downloaded: openThread(r.id)
-                case .notDownloaded, .failed: s.download([r.id])
-                default: break
-                }
-                return true
-            }
-            return false
-        }
-        return true
-    }
 
     private func handleSettings(chars: String, isEscape: Bool, isReturn: Bool) -> Bool {
         // The stop-all question takes the next key: `y` stops, anything else keeps them running.

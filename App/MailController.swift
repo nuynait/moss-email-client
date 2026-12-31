@@ -62,25 +62,8 @@ final class MailController: ObservableObject {
     let filters = MailFilterCenter()
     /// `f`: the mail those filters keep off this Mac, live in 6:all mail.
     let filtered = FilteredMail()
-    /// Local search (`/`): the query typed in the search box. It lives in `searchText`, watched only by the
-    /// search fields: a key sends no notice to the rest of the window (DESIGN.md §23.8). The list redraws when
-    /// the results come, and shows the query they are for.
-    var localQuery: String {
-        get { searchText.text }
-        set { if searchText.text != newValue { searchText.text = newValue } }
-    }
-    let searchText = SearchText()
-    @Published var searchActive = false
-    /// `/` while the search field is open but not focused: focus it again.
     /// New inbox messages after each fetch (the tracking center turns them into notifications).
     var onArrivals: (([SyncEngine.Arrival]) -> Void)?
-    @Published var searchFocusTick = 0
-    /// ↩ in the field: the cursor leaves it, through the field's focus state (see `refocus`).
-    @Published var searchBlurTick = 0
-    /// Set by `/` when it opens the field: the field takes the cursor as it appears. Only then: the field also
-    /// appears when the list comes back (from a thread, another tab) and must not grab the cursor.
-    var searchFocusOnAppear = false
-    @Published private(set) var localResults: [ThreadRow]?
     let gmailSearch = GmailSearchController()
 
     /// The development token (`-devGmailMCP YES`): Gmail is read, never changed.
@@ -771,7 +754,6 @@ final class MailController: ObservableObject {
         // Settings → Account "stored threads".
         let stored = index.threadCount(account: account.id)
         if counts[.all] != stored { counts[.all] = stored }
-        if searchActive { runLocalSearch() }
         if let sel = selectedId, !visibleRows.contains(where: { $0.id == sel }) { selectedId = visibleRows.first?.id }
         if selectedId == nil { selectedId = visibleRows.first?.id }
     }
@@ -788,13 +770,12 @@ final class MailController: ObservableObject {
 
     /// The row, when it is one that is only in Gmail (`f` in 6:all mail).
     func filteredRow(_ id: String) -> ThreadRow? {
-        guard mailbox == .all, localResults == nil else { return nil }
+        guard mailbox == .all else { return nil }
         return filtered.row(id)
     }
 
-    /// What the list shows: local search results while searching, else the mailbox.
+    /// What the list shows of the mailbox.
     var visibleRows: [ThreadRow] {
-        if let localResults { return localResults }
         let folded = fold?(rows) ?? rows
         let shown = rowFilter?(folded) ?? folded
         return hidden.isEmpty ? shown : shown.filter { !hidden.contains($0.id) }
@@ -802,7 +783,7 @@ final class MailController: ObservableObject {
 
     /// Archived rows taken off the list right after they slide out, until the local index has them gone.
     @Published var hidden: Set<String> = []
-    /// Puts each group's threads behind its parent row (DESIGN.md §31); search results stay unfolded.
+    /// Puts each group's threads behind its parent row (DESIGN.md §31).
     var fold: (([ThreadRow]) -> [ThreadRow])?
 
     /// A thread's row wherever it is: the list, the mailbox, or the index (a group's thread is only in the last).
@@ -821,46 +802,17 @@ final class MailController: ObservableObject {
         if box == .all { filtered.refresh() }
     }
 
-    /// The search now, on the main thread: ↩, a search started from elsewhere, the list reloading.
-    func runLocalSearch() {
-        guard let index, let account else { return }
-        searchedQuery = localQuery
-        searchGen &+= 1
-        let q = localQuery.trimmingCharacters(in: .whitespaces)
-        if q.isEmpty { localResults = nil; return }
-        let start = Date()
-        let found = (try? index.search(account: account.id, query: q, labelIds: searchLabelNames(account))) ?? []
-        Self.logSearch(q, found.count, since: start)
-        showLocalResults(found)
-    }
-
-    /// The same search off the main thread, for typing: on a full mailbox one search held the main thread up to
-    /// a quarter second, so the next keys waited. The results are shown only if no newer search or the end of the
-    /// search came first (`searchGen`).
-    private func runLocalSearchInBackground() {
-        guard let index, let account else { return }
-        searchedQuery = localQuery
-        searchGen &+= 1
-        let gen = searchGen
-        let q = localQuery.trimmingCharacters(in: .whitespaces)
-        if q.isEmpty { localResults = nil; return }
-        let names = searchLabelNames(account), accountId = account.id
-        Task.detached(priority: .userInitiated) { [weak self] in
-            let start = Date()
-            let found = (try? index.search(account: accountId, query: q, labelIds: names)) ?? []
-            Self.logSearch(q, found.count, since: start)
-            await MainActor.run {
-                guard let self, self.searchGen == gen, self.searchActive else { return }
-                self.showLocalResults(found)
-            }
-        }
-    }
-
-    /// The global search: the mail on this Mac, without touching the list on screen.
-    func find(_ q: String) async -> [ThreadRow] {
+    /// The threads on this Mac with these words, newest first, each with the passage that has them.
+    func find(_ q: String) async -> [GmailSearchController.Result] {
         guard let index, let account else { return [] }
         let names = searchLabelNames(account), id = account.id
-        return await Task.detached(priority: .userInitiated) { (try? index.search(account: id, query: q, labelIds: names)) ?? [] }.value
+        let work = Task.detached(priority: .userInitiated) { () -> [GmailSearchController.Result] in
+            let rows = (try? index.search(account: id, query: q, labelIds: names)) ?? []
+            guard !Task.isCancelled else { return [] }
+            let passages = (try? index.passages(account: id, query: q) { Task.isCancelled }) ?? [:]
+            return rows.map { GmailSearchController.Result(stored: $0, passage: passages[$0.id]) }
+        }
+        return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
     }
 
     /// How many words, never which.
@@ -868,59 +820,12 @@ final class MailController: ObservableObject {
         AppLog.info("search", "\(place): \(query.split(separator: " ").count) words, \(found) found · \(AppLog.took(since: start))")
     }
 
-    /// Bumped by every search and by ending the search; a background search whose number is old is dropped.
-    private var searchGen = 0
-
     private func searchLabelNames(_ account: AccountRecord) -> [String: String] {
         var names: [String: String] = ["inbox": "INBOX", "sent": "SENT", "unread": "UNREAD", "starred": "STARRED"]
         if let moss = account.mossLabelId { names[account.mossLabelName.lowercased()] = moss }
         if let d = account.doneLabelId { names[account.doneName.lowercased()] = d }
         if let c = account.cancelledLabelId { names[account.cancelledName.lowercased()] = c }
         return names
-    }
-
-    private func showLocalResults(_ found: [ThreadRow]) {
-        localResults = found
-        if let sel = selectedId, !found.contains(where: { $0.id == sel }) { selectedId = found.first?.id }
-        if selectedId == nil { selectedId = found.first?.id }
-    }
-
-    /// Typing in the search box: the search runs once the typing pauses for 0.15 s instead of on every key, and
-    /// off the main thread. ↩ runs it at once.
-    func runLocalSearchSoon() {
-        pendingSearch?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.pendingSearch = nil
-                // Already searched (↩, or a search started from elsewhere): nothing new to look for.
-                if self.searchedQuery != self.localQuery { self.runLocalSearchInBackground() }
-            }
-        }
-        pendingSearch = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
-    }
-
-    /// A search still waiting for the typing to pause runs now.
-    func flushLocalSearch() {
-        guard let work = pendingSearch else { return }
-        work.cancel()
-        pendingSearch = nil
-        runLocalSearch()
-    }
-    private var pendingSearch: DispatchWorkItem?
-    /// The query the results are for.
-    private var searchedQuery: String?
-
-    func endLocalSearch() {
-        pendingSearch?.cancel()
-        pendingSearch = nil
-        searchedQuery = nil
-        searchGen &+= 1
-        searchActive = false
-        localQuery = ""
-        localResults = nil
-        reloadRows()
     }
 
     var selectedRow: ThreadRow? { visibleRows.first { $0.id == selectedId } }
@@ -1398,12 +1303,6 @@ enum Format {
 struct PreviewTokens: AccessTokenProvider {
     struct NoGoogle: Error, CustomStringConvertible { var description: String { "preview: no Google access" } }
     func accessToken(forceRefresh: Bool) async throws -> String { throw NoGoogle() }
-}
-
-/// The text in the local search box (MailController.localQuery).
-@MainActor
-final class SearchText: ObservableObject {
-    @Published var text = ""
 }
 
 /// The selected row of the list on screen (MailController.selectedId).

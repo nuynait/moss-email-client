@@ -75,6 +75,7 @@ struct KeyHint: View {
     let keys: [String]
     let label: String
     init(_ keys: String..., label: String) { self.keys = keys; self.label = label }
+    init(keys: [String], label: String) { self.keys = keys; self.label = label }
 
     var body: some View {
         HStack(spacing: 6) {

@@ -104,9 +104,9 @@ extension AppModel {
     /// `f` works here: All Mail or a Gmail search, with a filter that has skip download on.
     var canShowFiltered: Bool {
         guard mail.accountState == .ready, mail.filters.set.gmailQuery != nil, case .tab(let n) = screen else { return false }
-        return n == 8 ? mail.gmailSearch.current != nil : n == 6 && !mail.searchActive && link == nil && groupView == nil
+        return n == 8 ? results.current?.place == .gmail : n == 6 && link == nil && groupView == nil
     }
-    var filteredShown: Bool { currentTab == 8 ? mail.gmailSearch.showsFiltered : mail.filtered.on }
+    var filteredShown: Bool { currentTab == 8 ? results.showsFiltered : mail.filtered.on }
 
     /// Bare keys in the Mail look's Settings window, for the panes that have them.
     func settingsWindowKey(_ chars: String, isReturn: Bool) -> Bool {
@@ -164,11 +164,11 @@ struct FilteredHint: View {
 
 struct SearchFilteredHint: View {
     @ObservedObject var filters: MailFilterCenter
-    @ObservedObject var search: GmailSearchController
+    @ObservedObject var results: MailResults
 
     var body: some View {
-        if filters.set.gmailQuery != nil, search.current != nil {
-            KeyHint("f", label: search.showsFiltered ? "hide filtered-out" : "show filtered-out").fixedSize()
+        if filters.set.gmailQuery != nil, results.current?.place == .gmail {
+            KeyHint("f", label: results.showsFiltered ? "hide filtered-out" : "show filtered-out").fixedSize()
             Text("│").foregroundStyle(Theme.separator)
         }
     }

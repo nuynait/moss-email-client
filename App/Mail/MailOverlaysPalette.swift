@@ -244,13 +244,12 @@ final class MailPalette: ObservableObject {
             switch m.screen {
             case .tab, .thread:
                 key("New email", "square.and.pencil", "c", .mail, "compose write message")
-                key("Search this Mac", "magnifyingglass", "/", .mail, "find filter")
-                act("searchGmail", "Search all of Gmail", "globe", key: "8", .mail, "find online server") { [weak m] in m?.goTab(8) }
+                act("find", "Search this page", "doc.text.magnifyingglass", key: "⌘F", .mail, "find words here") { [weak m] in m?.openFind() }
+                act("findMail", "Search all mail", "magnifyingglass", key: "⌘F ⇥", .mail, "find gmail online server everywhere") { [weak m] in m?.findInMail() }
                 key("Undo", "arrow.uturn.backward", "u", .mail, "back revert")
                 if m.hub.several {
                     act("global", "Search all accounts", "globe", key: "⌘⇧F", .mail, "global find every account") { [weak m] in m?.hub.openGlobalSearch() }
-                    if m.hub.globalOpen { act("closeGlobal", "Close the global search", "xmark.circle", .mail, "end all accounts") { [weak m] in m?.hub.global.close() } }
-                }
+                                    }
                 act("fetch", "Fetch mail now", "arrow.clockwise", key: "⌘R", .mail, "refresh sync update") { [weak m] in
                     m?.mail.retryNow(); m?.mail.notice = "fetching now"
                 }

@@ -225,6 +225,6 @@ struct HubRoot: View {
 extension View {
     func accountEnvironment(_ m: AppModel, _ hub: AccountHub) -> some View {
         environmentObject(hub).environmentObject(m).environmentObject(m.dataFolder).environmentObject(m.mail)
-            .environmentObject(m.mail.selection).environmentObject(m.look)
+            .environmentObject(m.mail.selection).environmentObject(m.look).environmentObject(m.find.list)
     }
 }

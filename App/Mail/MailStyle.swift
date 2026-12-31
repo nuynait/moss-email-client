@@ -73,7 +73,11 @@ enum MS {
     static let dangerBtn = c(0xCE2C31, 0x8E2A31)
     static let orange = c(0xA84000, 0xFF9A4D)
     static let orangeBg = c(0xFFEFD6, 0x331E0B)
-    static let mark = c(0xFFF2B3, 0x4A3D00)
+    /// Found words: pale yellow, and orange for the one the person is at.
+    static let mark = c(0xFFF0A3, 0x4A3D00)
+    static let markText = c(0x202020, 0xFFE680)
+    static let markNow = c(0xFF9F1C, 0xFFA32B)
+    static let markNowText = c(0x1A1300, 0x1A1300)
 
     static let scrim = Color(nsColor: .dynamic(0x141414, 0x000000, alpha: 0.28, darkAlpha: 0.55))
     static let shadow = Color(nsColor: .dynamic(0x000000, 0x000000, alpha: 0.16, darkAlpha: 0.6))

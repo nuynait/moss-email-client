@@ -108,13 +108,17 @@ The tabs across the top are your mailboxes. Everything works with the mouse, and
 | `c` | write a new email |
 | `e` | archive |
 | `u` | undo |
-| `/` | search the mail on this Mac |
-| `⇧↩` | in the search field: search all of Gmail |
+| `⌘F` or `/` | find on this page; `tab` searches all your mail |
 | `1` to `9` | go to a tab |
 | `⌘1` to `⌘9` | go to an account |
 | `⌘⇧F` | search all accounts |
 | `⌘K` | find any command by name |
 | `?` | all keys, with a search and a key look-up |
+
+**Finding** works the same everywhere. `⌘F` or `/` opens a small panel at the top right.
+
+- **This page** marks every match in the list, in the open email or in your draft. In a list it also looks inside the emails. `↩` goes to the first match, then `n` and `N` go to the next and the one before.
+- **All mail** (press `tab`) searches everything. `↩` looks at the mail on this Mac, `⇧↩` asks Gmail. The results stay in the **Search** tab until you close them with ✕ or search for something else.
 
 **Sending** always shows the whole email once more. After you press send there are a few seconds to take it back.
 

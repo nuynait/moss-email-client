@@ -140,8 +140,9 @@ enum MailHints {
         return set
     }
 
-    private static func screenSet(_ m: AppModel, thread t: MailHintThreadFlags?, inText: Bool) -> MailHintSet {
+    static func screenSet(_ m: AppModel, thread t: MailHintThreadFlags?, inText: Bool) -> MailHintSet {
         let mail = m.mail
+        if let f = find(m, inText: inText) { return f }
         switch m.screen {
         case .draft:
             if m.draftTextFocused {
@@ -164,7 +165,7 @@ enum MailHints {
             }
             if t.attachment {
                 return MailHintSet(hints: [H("↩", "Open"), H("s", "Save to Downloads"), H("a", "Next attachment"), H("j k", "Messages"),
-                                           H("r", "Reply"), H("e", "Archive"), .esc(m.threadVM.map { m.cameFromGlobal($0.threadId) } == true ? "Back to global search" : "Back to the list")])
+                                           H("r", "Reply"), H("e", "Archive"), .esc(m.threadBack)])
             }
             if t.pane {
                 return MailHintSet(hints: [H("⌘J", "Type to the agent"), H("j k", "Messages"), H("r", "Reply"), H("⇧R", "Reply all"),
@@ -172,26 +173,28 @@ enum MailHints {
             }
             return MailHintSet(hints: [H("j k", "Messages"), H("r", "Reply"), H("⇧R", "Reply all"), H("⇧F", "Forward"), H("e", "Archive"),
                                        H("⌘J", "Agent"), H("o", "Open · close"), H("t", "Status"), H("d", "Defer"), H("L", "Track"),
-                                       H("v", "Whole message"), H("⇧S", "Summarize"), .esc(m.threadVM.map { m.cameFromGlobal($0.threadId) } == true ? "Back to global search" : "Back to the list")])
+                                       H("v", "Whole message"), H("⇧S", "Summarize"), .esc(m.threadBack)])
         case .tab(7):
             if inText { return MailHintSet(hints: [H("↩", "Send to the agent"), .esc("Leave the field")], right: .cmd) }
             return MailHintSet(hints: [H("j k", "Move"), H("↩", "Open its thread"), H("t", "Type in the terminal"),
                                        H("i", "Message the agent"), H("d", "Open its draft"), H("c", "New session"), H("s", "Stop"),
                                        H("x", "Delete")])
-        case .tab(8) where m.hub.globalOpen:
-            if inText {
-                return MailHintSet(hints: [H("↩", "Search this Mac"), H("⇧↩", "Ask Gmail, every account"), .esc("Leave the field")], right: .cmd)
-            }
-            return MailHintSet(hints: [H("j k", "Move"), H("↩", "Open in its account"), H("x", "Select"), H("v", "One account"), H("/", "Edit search"),
-                                       H("[ ]", "Older · newer search"), H("⇧X", "Close global search"), .esc("Back")])
         case .tab(8):
-            if inText {
-                return MailHintSet(hints: [H("↩", "Search this Mac"), H("⇧↩", "Search all of Gmail"), .esc("Put the last search back")], right: .cmd)
+            guard let found = m.results.current else {
+                return MailHintSet(hints: [H("⌘F /", "Search"), H("1–9", "Tabs"), .esc("Back")])
             }
-            return MailHintSet(hints: [H("j k", "Move"), H("↩", "Open"), H("x", "Select"), H("D", "Download"), H("/", "Edit search"),
-                                       H("v", "Gmail's results")]
-                               + (mail.filters.set.gmailQuery == nil ? [] : [H("f", mail.gmailSearch.showsFiltered ? "Hide filtered-out mail" : "Show filtered-out mail")])
-                               + [H("[ ]", "Older · newer search"), .esc("Back")])
+            var hints = [H("j k", "Move"), H("↩", "Open")]
+            if found.place == .gmail { hints[1] = H("↩", "Open or download") }
+            hints.append(H("x", "Select"))
+            if !m.results.marked.isEmpty { hints.append(H("D", "Download")) }
+            if found.several { hints.append(H("v", "One account")) } else if found.place == .gmail { hints.append(H("v", "Here · only in Gmail")) }
+            if found.place == .mac { hints.append(H("⇧↩", "Search Gmail")) }
+            if found.place == .gmail, mail.filters.set.gmailQuery != nil {
+                hints.append(H("f", m.results.showsFiltered ? "Hide filtered-out mail" : "Show filtered-out mail"))
+            }
+            if m.results.history.count > 1 { hints.append(H("[ ]", "Older · newer search")) }
+            return MailHintSet(hints: hints + [H("⌘F /", "Change the words"), .esc(m.results.marked.isEmpty ? "Back" : "Clear"),
+                                               H("X", "Close the search")])
         case .tab(4):
             return MailHintSet(hints: [H("j k", "Move"), H("↩", "Open"), H("⌘↩", "Send"), H("⌘⌫", "Delete"), H("c", "New email")])
         case .tab(let n):
@@ -203,15 +206,12 @@ enum MailHints {
                 return MailHintSet(hints: [H("j k", "Move"), H("↩", "Open"), H("e", "Archive"), H("L", "Track"), H("t", "Status"),
                                            H("d", "Defer"), H("l", "Edit links"), H("⇧S", "Rewrite title"), .esc("Back")])
             }
-            if inText {
-                return MailHintSet(hints: [H("↩", "Keep results"), H("⇧↩", "Search all of Gmail"), .esc("Clear")], right: .cmd)
-            }
             if !mail.marked.isEmpty, AppModel.mailbox(forTab: n) != nil {
                 return MailHintSet(chip: "\(mail.marked.count) selected",
                                    hints: [H("e", "Archive all"), H("⇧S", "Summarize each"), H("l", "Link into one topic"),
                                            H("x", "Select · unselect"), H("j k", "Move"), .esc("Clear")])
             }
-            if mail.rows.isEmpty, !mail.searchActive {
+            if mail.rows.isEmpty {
                 return MailHintSet(hints: [H("c", "New email"), H("/", "Search"), H("⌘R", "Fetch now"), H("1–9", "Tabs")])
             }
             var hints: [MailHint]
@@ -222,18 +222,50 @@ enum MailHints {
                 hints = [H("j k", "Move"), H("↩", "Open"), H("e", "Archive"), H("r", "Reply"), H("c", "New email"), H("x", "Select"),
                          H("/", "Search"), H("L", "Track"), H("t", "Status"), H("d", "Defer"), H("⇧S", "Summarize")]
             }
-            if m.hub.several { hints += [H("⌘⇧F", "Global search"), H("⌘1–\(min(9, m.hub.models.count))", "Account")] }
-            if n == 6, !mail.searchActive, mail.filters.set.gmailQuery != nil {
+            if m.hub.several { hints += [H("⌘⇧F", "Search all accounts"), H("⌘1–\(min(9, m.hub.models.count))", "Account")] }
+            if n == 6, mail.filters.set.gmailQuery != nil {
                 if let id = mail.selectedId, mail.filteredRow(id) != nil {
                     hints = [H("j k", "Move"), H("↩", "Download"), H("L", "Download and track"), H("E", "Gmail filter for the sender")]
                 }
                 hints.insert(H("f", mail.filtered.on ? "Hide filtered-out mail" : "Show filtered-out mail"), at: 2)
             }
-            // The list showing a search's results: esc ends the search.
-            if mail.searchActive { hints.append(.esc("Clear the search")) }
             return MailHintSet(hints: hints)
         case .settings:
             return MailHintSet(hints: [])
+        }
+    }
+
+    /// The panel of `⌘F` is open.
+    static func find(_ m: AppModel, inText: Bool) -> MailHintSet? {
+        let f = m.find
+        guard f.isOpen else { return nil }
+        if f.mode == .mail {
+            guard f.focused else { return nil }
+            var hints = [H("↩", "Search this Mac"), H("⇧↩", "Search Gmail")]
+            if m.findSwitches { hints.append(H("tab", f.back.map { "Back to \(backName($0)), this page" } ?? "Search in these results")) }
+            return MailHintSet(hints: hints + [.esc("Back")], right: .cmd)
+        }
+        if f.focused { return MailHintSet(hints: [H("↩", "Go to the match"), H("tab", "Search all mail"), .esc("Close the search")], right: .cmd) }
+        guard f.entered, !(m.draftTextFocused || inText) else { return nil }
+        var hints = [H("n", "Next match"), H("N", "Previous")]
+        switch m.screen {
+        case .thread: hints += [H("j k", "Messages"), H("r", "Reply"), H("⌘F /", "Change the words"), .esc(f.home == .thread ? "Close the search" : m.threadBack)]
+        case .draft: hints += [H("i", "Write at the match"), H("⌘F /", "Change the words"), .esc("Close the search")]
+        default:
+            if m.link != nil {
+                return MailHintSet(chip: "Linking", hints: hints + [H("l", "Check"), H("↩", m.linkHint), H("⌘F /", "Change the words"), .esc("Close the search")])
+            }
+            hints += [H("j k", "Move"), H("↩", "Open"), H("e", "Archive"), H("⌘F /", "Change the words"), .esc(m.findIsInside ? "Back to the list" : "Close the search")]
+        }
+        return MailHintSet(hints: hints)
+    }
+
+    private static func backName(_ b: PageFind.Back) -> String {
+        switch b.screen {
+        case .thread: return "the thread"
+        case .draft: return "your draft"
+        case .tab(let n): return b.topic != nil ? "the topic" : MailTabs.titles[n - 1]
+        case .settings: return "the page"
         }
     }
 
@@ -483,15 +515,13 @@ struct MailHintBar: View {
             if let m = hub.asking {
                 MailHintRow(set: MailHints.make(m, state: state))
             } else if case .thread = model.screen, let vm = model.threadVM {
-                MailHintThreadReader(vm: vm)
-            } else if case .tab(8) = model.screen, hub.globalOpen {
-                MailHintGlobalReader(search: hub.global)
+                MailHintThreadReader(vm: vm, find: model.find)
             } else if case .tab(8) = model.screen {
-                MailHintSearchReader(search: model.mail.gmailSearch)
+                MailHintSearchReader(find: model.find, results: model.results)
             } else if case .tab(6) = model.screen, model.mail.filtered.on {
                 MailHintFilteredReader(selection: model.mail.selection)
             } else {
-                MailHintRow(set: MailHints.make(model, state: state))
+                MailHintFindReader(find: model.find)
             }
         }
         .onAppear { state.start() }
@@ -505,6 +535,7 @@ private struct MailHintThreadReader: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var state = MailHintState.shared
     @ObservedObject var vm: ThreadViewModel
+    @ObservedObject var find: PageFind
 
     var body: some View {
         let flags = MailHintThreadFlags(full: vm.full, attachment: vm.attachment != nil,
@@ -513,24 +544,24 @@ private struct MailHintThreadReader: View {
     }
 }
 
-private struct MailHintGlobalReader: View {
-    @EnvironmentObject private var model: AppModel
-    @ObservedObject private var state = MailHintState.shared
-    @ObservedObject var search: GlobalSearch
-
-    var body: some View {
-        MailHintRow(set: MailHints.make(model, state: state, searchRunning: search.current?.running == true))
-    }
-}
-
 private struct MailHintSearchReader: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var state = MailHintState.shared
-    @ObservedObject var search: GmailSearchController
+    @ObservedObject var find: PageFind
+    @ObservedObject var results: MailResults
 
     var body: some View {
-        MailHintRow(set: MailHints.make(model, state: state, searchRunning: search.isRunning))
+        MailHintRow(set: MailHints.make(model, state: state, searchRunning: results.current?.running == true))
     }
+}
+
+/// The hints of a list, a topic or a draft; a search on the page changes them.
+private struct MailHintFindReader: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var state = MailHintState.shared
+    @ObservedObject var find: PageFind
+
+    var body: some View { MailHintRow(set: MailHints.make(model, state: state)) }
 }
 
 /// All Mail with the filtered-out mail showing: the row under the cursor decides the hints, so a move reads them again.

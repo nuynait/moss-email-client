@@ -14,11 +14,13 @@ final class ThreadViewModel: ObservableObject {
     @Published var open: Int?
     /// `a` focuses the open message's attachments; the index of the chosen one.
     @Published var attachment: Int?
-    @Published var showHTML = false
+    @Published var showHTML = false { didSet { if showHTML != oldValue { scroller.toOpenMessage() } } }
     /// `v`: the open message in full (quoted and forwarded history, image markers); j/k then scroll.
-    @Published var full = false
+    @Published var full = false { didSet { if oldValue, !full { scroller.toOpenMessage() } } }
     /// Drives the thread's scroll view for j/k in the full view and ⌃D/⌃U.
     let scroller = ScrollDriver()
+    /// The matches of the search on this page.
+    private(set) lazy var find = ThreadFind(self)
     @Published var remoteImages = false
     /// `m`: images drawn inside the text view (remembered across threads and launches).
     @Published var inlineImages = UserDefaults.standard.bool(forKey: "inlineImages") {
@@ -68,6 +70,7 @@ final class ThreadViewModel: ObservableObject {
     }
 
     func collapse() {
+        scroller.toOpenMessage()
         open = nil
         attachment = nil
         showHTML = false
@@ -128,8 +131,8 @@ struct ThreadView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            ThreadBriefing(vm: vm)
+            ThreadTitle(vm: vm, find: vm.find)
+            ThreadBriefing(vm: vm, find: vm.find)
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     columnHeader
@@ -151,13 +154,14 @@ struct ThreadView: View {
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(Array(vm.messages.enumerated()), id: \.element.id) { i, m in
-                            MessageRow(message: m, selected: i == vm.selected, isOpen: vm.open == i, me: mail.account?.email ?? "",
+                            MessageRow(find: vm.find, message: m, selected: i == vm.selected, isOpen: vm.open == i, me: mail.account?.email ?? "",
                                        ai: MessageAI(model.summaries, thread: vm.threadId, message: m.id))
                                 .id(m.id)
                                 .onTapGesture { vm.selected = i; vm.openSelected() }
                             if vm.open == i {
-                                OpenMessage(vm: vm, message: m, me: mail.account?.email ?? "",
+                                OpenMessage(vm: vm, find: vm.find, message: m, me: mail.account?.email ?? "",
                                             ai: MessageAI(model.summaries, thread: vm.threadId, message: m.id))
+                                    .background(OpenMessageProbe(driver: vm.scroller))
                             }
                         }
                         ScrollFinder(driver: vm.scroller).frame(height: 0)
@@ -172,6 +176,7 @@ struct ThreadView: View {
                     vm.messages.indices.contains(vm.selected) ? vm.messages[vm.selected].id : nil
                 }
                 .onChange(of: vm.selected) { _, i in
+                    if vm.find.jumping { return }
                     if vm.messages.indices.contains(i) { withAnimation(.linear(duration: 0.08)) { proxy.scrollTo(vm.messages[i].id, anchor: .center) } }
                 }
                 .onAppear {
@@ -183,14 +188,34 @@ struct ThreadView: View {
         }
     }
 
-    private var header: some View {
+    private var columnHeader: some View {
+        HStack(spacing: 0) {
+            Spacer().frame(width: 42)
+            Text("FROM").frame(width: 214, alignment: .leading)
+            Text("MESSAGE").frame(maxWidth: .infinity, alignment: .leading)
+            Text("WHEN").frame(width: 170, alignment: .leading)
+        }
+        .font(Theme.mono(11.5)).foregroundStyle(Theme.faint).kerning(0.6)
+        .padding(.horizontal, 20).frame(height: 30)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
+    }
+}
+
+/// The subject, the topic's status and its people, over the messages.
+private struct ThreadTitle: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var mail: MailController
+    @ObservedObject var vm: ThreadViewModel
+    @ObservedObject var find: ThreadFind
+
+    var body: some View {
         let t = vm.thread
         let tracked = t.map { mail.isTracked(labels: $0.labelIds) } ?? false
-        return VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 14) {
-                KeyHint("esc", label: model.cameFromGlobal(vm.threadId) ? "global search" : AppModel.tabNames[vm.returnTab - 1])
+                KeyHint("esc", label: AppModel.tabNames[vm.returnTab - 1])
                 Text("│").foregroundStyle(Theme.separator)
-                Text(t?.subject.isEmpty == false ? t!.subject : "(no subject)")
+                MarkedText(t?.subject.isEmpty == false ? t!.subject : "(no subject)", find.marks(.subject))
                     .font(Theme.mono(16, .semibold)).foregroundStyle(Theme.bright).lineLimit(1)
                 if tracked {
                     if let st = model.tracking.state(vm.threadId) {
@@ -246,18 +271,6 @@ struct ThreadView: View {
             }
         }.joined(separator: " · ")
     }
-
-    private var columnHeader: some View {
-        HStack(spacing: 0) {
-            Spacer().frame(width: 42)
-            Text("FROM").frame(width: 214, alignment: .leading)
-            Text("MESSAGE").frame(maxWidth: .infinity, alignment: .leading)
-            Text("WHEN").frame(width: 170, alignment: .leading)
-        }
-        .font(Theme.mono(11.5)).foregroundStyle(Theme.faint).kerning(0.6)
-        .padding(.horizontal, 20).frame(height: 30)
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
-    }
 }
 
 /// A message's summary and its place in the topic session's queue, read once per row.
@@ -303,6 +316,7 @@ struct SummarySign: View {
 }
 
 struct MessageRow: View {
+    @ObservedObject var find: ThreadFind
     let message: StoredMessage
     let selected: Bool
     let isOpen: Bool
@@ -327,13 +341,13 @@ struct MessageRow: View {
                 AIChip()
                 if selected {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(s.full).font(Theme.mono(13.5)).foregroundStyle(Theme.aiText).lineSpacing(4)
+                        Text(line(s.full)).font(Theme.mono(13.5)).foregroundStyle(Theme.aiText).lineSpacing(4)
                             .fixedSize(horizontal: false, vertical: true)
                         Text(MessageAI.byline(s)).font(Theme.mono(11.5)).foregroundStyle(Theme.ai.opacity(0.6))
                     }
                     .frame(maxWidth: 900, alignment: .leading)
                 } else {
-                    Text(s.headline).font(Theme.mono(13)).foregroundStyle(Theme.aiText.opacity(0.85)).lineLimit(1)
+                    Text(line(s.headline)).font(Theme.mono(13)).foregroundStyle(Theme.aiText.opacity(0.85)).lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
@@ -357,6 +371,9 @@ struct MessageRow: View {
         }
     }
 
+    /// A line with the matches it shows.
+    private func line(_ s: String) -> AttributedString { find.found?.finder.marked(s) ?? AttributedString(s) }
+
     private var mainLine: some View {
         HStack(spacing: 0) {
             HStack(spacing: 6) {
@@ -364,14 +381,19 @@ struct MessageRow: View {
                 SummarySign(ai: ai)
             }
             .frame(width: 42, alignment: .leading)
-            Text(message.from?.email == me ? "you" : (message.from?.display ?? "?"))
+            MarkedText(message.from?.email == me ? "you" : (message.from?.display ?? "?"), find.marks(.sender, message.id))
                 .font(Theme.mono(14, selected || message.isUnread ? .semibold : .regular))
                 .foregroundStyle(selected || message.isUnread ? Theme.bright : Theme.text)
                 .frame(width: 214, alignment: .leading).lineLimit(1)
-            Text(message.snippet)
-                .font(Theme.mono(14, selected ? .semibold : .regular))
-                .foregroundStyle(selected ? Theme.bright : Theme.text)
-                .frame(maxWidth: .infinity, alignment: .leading).lineLimit(1)
+            HStack(spacing: 12) {
+                Text(isOpen ? AttributedString(message.snippet) : line(message.snippet))
+                    .font(Theme.mono(14, selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Theme.bright : Theme.text)
+                    .lineLimit(1)
+                let n = isOpen ? 0 : find.hidden(message.id, line: message.snippet)
+                if n > 0 { TerminalMatches(count: n) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Text(message.attachments.isEmpty ? "" : "📎").frame(width: 30)
             Text(Format.full(message.date)).font(Theme.mono(13)).foregroundStyle(Theme.dimmer).frame(width: 170, alignment: .leading)
         }
@@ -412,6 +434,7 @@ struct AIBar: View {
 /// On top of an open message: its summary in a violet block, or where the summary is.
 struct MessageSummaryBlock: View {
     let ai: MessageAI
+    var marks: FindMarks?
 
     var body: some View {
         if ai.summary != nil || ai.queued || ai.writing || ai.failure != nil {
@@ -426,7 +449,7 @@ struct MessageSummaryBlock: View {
                         Spacer(minLength: 0)
                     }
                     if let s = ai.summary {
-                        Text(s.full).font(Theme.mono(13.5)).foregroundStyle(Theme.aiText).lineSpacing(4)
+                        MarkedText(s.full, marks).font(Theme.mono(13.5)).foregroundStyle(Theme.aiText).lineSpacing(4)
                             .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     } else if ai.writing {
                         HStack(spacing: 8) {
@@ -457,6 +480,7 @@ struct MessageSummaryBlock: View {
 struct OpenMessage: View {
     @EnvironmentObject private var mail: MailController
     @ObservedObject var vm: ThreadViewModel
+    @ObservedObject var find: ThreadFind
     let message: StoredMessage
     let me: String
     let ai: MessageAI
@@ -511,14 +535,14 @@ struct OpenMessage: View {
 
     /// The full view's text: the HTML part as text with everything kept (it carries forwarded and quoted history
     /// and the images), else the whole text part.
-    static func fullBody(_ message: StoredMessage) -> String {
+    nonisolated static func fullBody(_ message: StoredMessage) -> String {
         if let html = message.htmlBody { return MessageParser.fullText(fromHTML: html) }
         return QuoteSplitter.squeeze((message.textBody ?? message.snippet).components(separatedBy: "\n")[...])
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            MessageSummaryBlock(ai: ai)
+            MessageSummaryBlock(ai: ai, marks: find.marks(.summary, message.id))
             VStack(alignment: .leading, spacing: 4) {
                 headerLine("from", [message.from].compactMap { $0 }.map(addr).joined() + " · " + Format.full(message.date))
                 headerLine("to", recipients)
@@ -540,11 +564,12 @@ struct OpenMessage: View {
                 .font(Theme.mono(12.5))
                 Group {
                     if let r = resolvedHTML, r.source == html.hashValue {
-                        HTMLMessageView(html: r.html, remoteImages: vm.remoteImages, height: $htmlHeight, ready: $htmlReady)
+                        HTMLMessageView(id: message.id, html: r.html, remoteImages: vm.remoteImages, height: $htmlHeight, ready: $htmlReady)
                     } else {
                         Color.white
                     }
                 }
+                    .environment(\.findMarks, find.marks(.body, message.id))
                     .frame(height: htmlHeight)
                     .overlay(alignment: .topLeading) { if !htmlReady { HTMLWaiting(slow: htmlSlow) } }
                     .clipShape(RoundedRectangle(cornerRadius: 4))
@@ -567,10 +592,11 @@ struct OpenMessage: View {
                     hiddenNotice(doc, doc.blocks)
                     RichBody(blocks: doc.blocks, images: doc.images, message: message, threadId: vm.threadId,
                              showImages: vm.inlineImages, allowRemote: vm.remoteImages)
+                        .environment(\.findMarks, doc.visibleBlocks.isEmpty ? find.quotedMarks(message.id) : find.marks(.body, message.id))
                         .wrapGuide()
                     if !doc.images.isEmpty { imageHint(doc.images) }
                 } else {
-                    Text(LinkedBody.attributed(OpenMessage.fullBody(message), html: message.htmlBody))
+                    MarkedText(LinkedBody.attributed(OpenMessage.fullBody(message), html: message.htmlBody), find.marks(.body, message.id))
                         .font(Theme.mono(14)).foregroundStyle(Theme.text).lineSpacing(5)
                         .textSelection(.enabled)
                         .wrapGuide()
@@ -585,12 +611,13 @@ struct OpenMessage: View {
                     hiddenNotice(doc, doc.visibleBlocks)
                     RichBody(blocks: doc.visibleBlocks, images: doc.images, message: message, threadId: vm.threadId,
                              showImages: vm.inlineImages, allowRemote: vm.remoteImages)
+                        .environment(\.findMarks, find.marks(.body, message.id))
                         .wrapGuide()
                     if vm.inlineImages && images > 0 { imageHint(doc.images) }
                 } else {
                     let parts = QuoteSplitter.split(message.plainBody)
                     let _ = hidden = parts.hiddenMessages
-                    Text(LinkedBody.attributed(parts.visible, html: message.htmlBody))
+                    MarkedText(LinkedBody.attributed(parts.visible, html: message.htmlBody), find.marks(.body, message.id))
                         .font(Theme.mono(14)).foregroundStyle(Theme.text).lineSpacing(5)
                         .textSelection(.enabled)
                         .wrapGuide()
@@ -660,6 +687,8 @@ struct OpenMessage: View {
 /// open in the browser. The thread's own scrolling (trackpad, ⌃D/⌃U) moves through it. The web view comes from
 /// `HTMLWeb`, started before `h`.
 struct HTMLMessageView: NSViewRepresentable {
+    @Environment(\.findMarks) private var marks
+    let id: String
     let html: String
     let remoteImages: Bool
     @Binding var height: CGFloat
@@ -670,7 +699,43 @@ struct HTMLMessageView: NSViewRepresentable {
         var loadedKey = ""
         var height: Binding<CGFloat>
         var ready: Binding<Bool>
-        init(height: Binding<CGFloat>, ready: Binding<Bool>) { self.height = height; self.ready = ready }
+        let id: String
+        private var marks: FindMarks?
+        private weak var find: ThreadFind?
+        private var drawn = false, asked = 0
+        /// The match lies below what the view shows until it has its full height.
+        private var short = false
+        init(id: String, height: Binding<CGFloat>, ready: Binding<Bool>) { self.id = id; self.height = height; self.ready = ready }
+
+        /// The matches of the search on the page, marked and counted.
+        func mark(_ m: FindMarks?, in view: WKWebView, again: Bool = false) {
+            guard again || m != marks else { return }
+            marks = m
+            if let f = m?.find { find = f }
+            guard drawn else { return }
+            asked += 1
+            let n = asked
+            WebFind.mark(view, m) { [weak self, weak view] r in
+                guard let self, let view, self.asked == n else { return }
+                self.find?.web(self.id, m == nil ? nil : r.count)
+                guard let m, let find = m.find, find.arrived < m.jump, let box = r.current else { return }
+                self.short = box.maxY > view.bounds.height && view.bounds.height < 39_999
+                if self.short { return }
+                FindAnchor.bring(box, of: view, gliding: true)
+                find.arrive(m.jump)
+            }
+        }
+
+        func taller(_ view: WKWebView) {
+            guard short else { return }
+            short = false
+            mark(marks, in: view, again: true)
+        }
+
+        func gone() {
+            let (find, id) = (find, id)
+            DispatchQueue.main.async { find?.web(id, nil) }
+        }
 
         /// The page's own scripts are off; the app measures in its own script world. Measured again while late
         /// images and fonts settle.
@@ -693,6 +758,8 @@ struct HTMLMessageView: NSViewRepresentable {
         }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             ready.wrappedValue = true
+            drawn = true
+            mark(marks, in: webView, again: true)
             measure(webView)
         }
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -706,21 +773,24 @@ struct HTMLMessageView: NSViewRepresentable {
         }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(height: $height, ready: $ready) }
+    func makeCoordinator() -> Coordinator { Coordinator(id: id, height: $height, ready: $ready) }
 
     func makeNSView(context: Context) -> HTMLWeb.View {
         let view = HTMLWeb.take()
         view.navigationDelegate = context.coordinator
         let coordinator = context.coordinator
         view.onResize = { [weak view] in if let view { coordinator.measure(view) } }
+        view.onTaller = { [weak view] in if let view { coordinator.taller(view) } }
         return view
     }
 
     static func dismantleNSView(_ view: HTMLWeb.View, coordinator: Coordinator) {
+        coordinator.gone()
         HTMLWeb.giveBack(view)
     }
 
     func updateNSView(_ view: HTMLWeb.View, context: Context) {
+        context.coordinator.mark(marks, in: view)
         let key = "\(html.hashValue)-\(remoteImages)"
         guard context.coordinator.loadedKey != key else { return }
         context.coordinator.loadedKey = key
@@ -780,6 +850,18 @@ enum LinkedBody {
 @MainActor
 final class ScrollDriver {
     weak var scrollView: NSScrollView?
+    /// Behind the open message (`OpenMessageProbe`).
+    weak var openMessage: NSView?
+
+    /// Before the open message gets shorter (web page to text, whole to short, closed): from below its top, back to its
+    /// top. The lazy rows draw nothing at a place that is gone.
+    func toOpenMessage() {
+        guard let sv = scrollView, let doc = sv.documentView, let v = openMessage, v.window != nil else { return }
+        let top = v.convert(v.bounds, to: doc).minY - 8
+        guard sv.contentView.bounds.minY > top else { return }
+        sv.contentView.setBoundsOrigin(NSPoint(x: 0, y: max(0, top)))
+        sv.reflectScrolledClipView(sv.contentView)
+    }
 
     /// Positive scrolls down.
     func scroll(by points: CGFloat) {
@@ -825,12 +907,27 @@ struct ScrollFinder: NSViewRepresentable {
     }
 }
 
+/// Behind the open message: tells the ScrollDriver where it is.
+struct OpenMessageProbe: NSViewRepresentable {
+    let driver: ScrollDriver
+
+    /// Only on its way in: while one message closes and the next opens, both are there for a moment.
+    final class Probe: NSView {
+        weak var driver: ScrollDriver?
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window != nil { driver?.openMessage = self } }
+    }
+
+    func makeNSView(context: Context) -> Probe { let v = Probe(); v.driver = driver; return v }
+    func updateNSView(_ v: Probe, context: Context) {}
+}
+
 /// Under the thread header (DESIGN.md §26): the status of a tracked thread, the agent's summary (or the one being
 /// written), and the thread's agent session. Labels line up with the participants line above.
 struct ThreadBriefing: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var mail: MailController
     @ObservedObject var vm: ThreadViewModel
+    @ObservedObject var find: ThreadFind
 
     private let labelWidth: CGFloat = 98
 
@@ -887,7 +984,7 @@ struct ThreadBriefing: View {
                     Spacer()
                     if refusal == nil { Text("again: ⇧S on the list").foregroundStyle(Theme.faint) }
                 }
-                Text(s.full)
+                MarkedText(s.full, find.marks(.topic))
                     .foregroundStyle(Theme.text).lineSpacing(5).textSelection(.enabled)
                     .frame(maxWidth: 980, alignment: .leading)
                     .padding(.leading, labelWidth)

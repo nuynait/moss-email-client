@@ -10,6 +10,7 @@ struct MailListPane: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var mail: MailController
     @EnvironmentObject private var look: LookPrefs
+    @EnvironmentObject private var found: ListFind
     /// The list has the whole window (topic list hidden, nothing open).
     var wide = false
 
@@ -47,21 +48,17 @@ struct MailListPane: View {
                 Text(title).font(MS.title).lineLimit(1)
                 Text(subtitle(visible)).foregroundStyle(MS.muted).lineLimit(1).contentTransition(.numericText())
                 Spacer(minLength: 4)
-                if mail.searchActive {
-                    MButton("All of Gmail", icon: "globe", help: "Not here? Search all of Gmail for these words (⇧↩)", key: "⇧↩") { model.runGmailSearch() }
-                } else {
-                    if showsControls && tab == 6 { MailFilteredToggle(filters: mail.filters, filtered: mail.filtered) }
-                    if showsControls {
-                        IconButton(icon: "checklist", help: selecting ? "Hide the check boxes (esc)" : "Select topics for an action on many (x)",
-                                   on: selecting) {
-                            withAnimation(MS.spring) {
-                                look.selecting = !selecting
-                                if !look.selecting { mail.marked = [] }
-                            }
+                if showsControls && tab == 6 { MailFilteredToggle(filters: mail.filters, filtered: mail.filtered) }
+                if showsControls {
+                    IconButton(icon: "checklist", help: selecting ? "Hide the check boxes (esc)" : "Select topics for an action on many (x)",
+                               on: selecting) {
+                        withAnimation(MS.spring) {
+                            look.selecting = !selecting
+                            if !look.selecting { mail.marked = [] }
                         }
                     }
-                    MButton("New Email", icon: "square.and.pencil", kind: .primary, help: "New email (c)") { model.composeNew() }
                 }
+                MButton("New Email", icon: "square.and.pencil", kind: .primary, help: "New email (c)") { model.composeNew() }
             }
             if showsControls && (tab == 2 || tab == 9) {
                 HStack(spacing: 8) {
@@ -85,20 +82,16 @@ struct MailListPane: View {
         .frame(maxWidth: .infinity)
     }
 
-    private var showsControls: Bool { model.link == nil && !mail.searchActive }
+    private var showsControls: Bool { model.link == nil }
 
     private var title: String {
         if model.link != nil { return "Link related topics" }
-        if mail.searchActive { return "Search" }
         return MailTabs.titles[tab - 1]
     }
 
     private func subtitle(_ visible: [ThreadRow]) -> String {
         if model.link != nil { return "" }
         let live = mail.filtered.on ? visible.count { $0.origin == .filtered } : 0, n = visible.count - live
-        if mail.searchActive {
-            return mail.localQuery.isEmpty ? "type to search this Mac" : "\(n) on this Mac"
-        }
         var s = "\(n) topic\(n == 1 ? "" : "s")"
         if live > 0, wide { s += " · \(live) only in Gmail" }
         if !mail.pendingIds.isEmpty { s += " · \(mail.pendingIds.count) waiting for Gmail" }
@@ -109,7 +102,7 @@ struct MailListPane: View {
 
     /// Groups of rows: by status on 3:waiting, on 2:tracked when asked; one plain group otherwise.
     private func groups(_ rows: [ThreadRow]) -> [(title: String?, rows: [ThreadRow])] {
-        let byStatus = !mail.searchActive && (tab == 3 || (tab == 2 && look.trackedByStatus))
+        let byStatus = tab == 3 || (tab == 2 && look.trackedByStatus)
         guard byStatus else { return [(nil, rows)] }
         var buckets: [TrackStatus: [ThreadRow]] = [:]
         var rest: [ThreadRow] = []
@@ -138,10 +131,6 @@ struct MailListPane: View {
                             rowView(row)
                                 .transition(.asymmetric(insertion: .opacity, removal: .move(edge: .leading).combined(with: .opacity)))
                         }
-                    }
-                    // Local results end with the fallback: what isn't on this Mac may still be in Gmail.
-                    if mail.searchActive, !visible.isEmpty, !mail.localQuery.trimmingCharacters(in: .whitespaces).isEmpty {
-                        MailSearchGmailFallback(query: mail.localQuery).padding(.top, 6)
                     }
                 }
                 .padding(.horizontal, 10).padding(.bottom, mail.marked.isEmpty ? 16 : 80)
@@ -200,7 +189,8 @@ struct MailListPane: View {
                        showsCheck: selecting,
                        marked: mail.marked.contains(row.id),
                        restored: mail.justRestored == row.id,
-                       wide: wide) { [mail] in
+                       wide: wide,
+                       find: found.row(row.id, current: row.id == mail.selectedId)) { [mail] in
                 if mail.marked.contains(row.id) { mail.marked.remove(row.id) } else { mail.marked.insert(row.id) }
             }
             .opacity(mail.leaving.contains(row.id) || mail.returning.contains(row.id) ? 0 : 1)
@@ -239,12 +229,18 @@ struct MailRow: View {
     var marked = false
     var restored = false
     var wide = false
+    /// The search on this page: the row's words are marked.
+    var find: RowFind?
     var checkAction: (() -> Void)?
 
     /// Not private, so the row's memberwise init can be used from other files (a linked topic's thread list).
     @State var hovering = false
 
+    /// What the row says, as the search reads it: subject, sender, and the summary or the first words.
+    private var texts: [String] { [row.subject.isEmpty ? "(no subject)" : row.subject, fromName, writing ? "" : summary?.headline ?? row.snippet] }
+
     var body: some View {
+        let marks = RowFind.marks(find, texts)
         HStack(alignment: .top, spacing: 12) {
             if showsCheck {
                 MSCheckbox(on: marked) { checkAction?() }
@@ -266,7 +262,7 @@ struct MailRow: View {
                     if row.unread {
                         Circle().fill(MS.btn).frame(width: 8, height: 8).transition(.scale.combined(with: .opacity))
                     }
-                    Text(row.subject.isEmpty ? "(no subject)" : row.subject)
+                    Text(marks[0])
                         .font(MS.font(13, row.unread ? .bold : .semibold))
                         .foregroundStyle(groupCount != nil ? MS.accent : MS.ink)
                         .lineLimit(1)
@@ -274,7 +270,8 @@ struct MailRow: View {
                     if row.hasAttachment { Image(systemName: "paperclip").font(MS.font(11)).foregroundStyle(MS.muted) }
                     Text(Format.when(row.lastDate)).font(MS.small).foregroundStyle(row.unread ? MS.ink2 : MS.muted).lineLimit(1).fixedSize()
                 }
-                line2
+                line2(marks)
+                if let find, find.inside > 0 { InsidePill(count: find.inside, current: find.current && !find.shows(texts), what: groupCount == nil ? "the email" : "the emails") }
                 chips.padding(.top, 2)
             }
         }
@@ -313,14 +310,14 @@ struct MailRow: View {
 
     private var writing: Bool { phase == .writing || phase == .queued }
 
-    @ViewBuilder private var line2: some View {
+    @ViewBuilder private func line2(_ marks: [AttributedString]) -> some View {
         if writing {
             MSWritingLine(queued: phase == .queued).font(MS.body)
         } else if let summary {
             let stale = summary.coversDate.map { row.lastDate.timeIntervalSince($0) > 1 } ?? false
-            (Text(fromName + " — ").foregroundColor(MS.ink3)
+            (Text(marks[1]).foregroundColor(MS.ink3) + Text(" — ").foregroundColor(MS.ink3)
                 + Text("✦ ").foregroundColor(MS.ai)
-                + Text(summary.headline).foregroundColor(MS.ink3)
+                + Text(marks[2]).foregroundColor(MS.ink3)
                 + Text(stale ? " · before the latest message" : "").foregroundColor(MS.faint))
                 .font(MS.body)
                 .lineLimit(1)
@@ -331,7 +328,7 @@ struct MailRow: View {
             Text("An agent writes this topic's title and description")
                 .font(MS.body).foregroundStyle(MS.muted).lineLimit(1)
         } else {
-            (Text(fromName + " — ").foregroundColor(MS.ink3) + Text(row.snippet).foregroundColor(MS.muted))
+            (Text(marks[1]).foregroundColor(MS.ink3) + Text(" — ").foregroundColor(MS.ink3) + Text(marks[2]).foregroundColor(MS.muted))
                 .font(MS.body).lineLimit(1)
         }
     }
@@ -508,15 +505,7 @@ struct MailListEmpty: View {
     var body: some View {
         VStack(spacing: 12) {
             Spacer()
-            if mail.searchActive {
-                emptyIcon("magnifyingglass", tint: MS.muted)
-                Text(mail.localQuery.isEmpty ? "Type to search this Mac" : "No match on this Mac").font(MS.font(15, .semibold))
-                if !mail.localQuery.isEmpty {
-                    Text("It may be in Gmail but not on this Mac yet.").font(MS.body).foregroundStyle(MS.muted)
-                        .multilineTextAlignment(.center).frame(maxWidth: 260)
-                    MButton("Search All of Gmail", icon: "globe", kind: .primary, help: "Search all of Gmail (⇧↩)", key: "⇧↩") { model.runGmailSearch() }
-                }
-            } else if mail.progress.phase == .priority || (mail.accountState == .ready && mail.lastFetchAt == nil) {
+            if mail.progress.phase == .priority || (mail.accountState == .ready && mail.lastFetchAt == nil) {
                 ProgressView().controlSize(.regular)
                 Text("Downloading your mail…").font(MS.font(15, .semibold))
             } else {
@@ -673,32 +662,5 @@ extension String {
     var capitalizedFirst: String {
         guard let f = first else { return self }
         return f.uppercased() + dropFirst()
-    }
-}
-
-/// The last row of local results: "Not here? Search all of Gmail for …" (⇧↩ in the search field does the same).
-struct MailSearchGmailFallback: View {
-    @EnvironmentObject private var model: AppModel
-    let query: String
-
-    var body: some View {
-        Button { model.runGmailSearch() } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "globe").font(MS.font(12, .medium)).foregroundStyle(MS.accent)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Not here? Search all of Gmail").font(MS.font(12.5, .semibold)).foregroundStyle(MS.ink)
-                    Text("for “\(query.trimmingCharacters(in: .whitespaces))”")
-                        .font(MS.small).foregroundStyle(MS.muted).lineLimit(1)
-                }
-                Spacer(minLength: 6)
-                Kbd("⇧↩")
-            }
-            .padding(.horizontal, 12).padding(.vertical, 9)
-            .contentShape(Rectangle())
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(MS.line3, style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
-        }
-        .buttonStyle(MSRowButtonStyle())
-        .help("Search all of Gmail for these words (⇧↩)")
     }
 }

@@ -91,7 +91,6 @@ extension AppModel {
             if item.role == .anchor { mail.notice = "this is the topic you are linking from · it can't link to itself"; return true }
             if link?.checked.contains(id) == true { link?.checked.remove(id) } else { link?.checked.insert(id) }
         case ("o", false): if let id = mail.selectedId { openThread(id) }
-        case ("/", false): if mail.searchActive { mail.searchFocusTick += 1 } else { mail.searchFocusOnAppear = true; mail.searchActive = true }
         default:
             mail.notice = "linking · l check · o look · ↩ link · esc cancel"
         }

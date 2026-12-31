@@ -1437,7 +1437,6 @@ extension MailPreviewHooks {
     /// screen on the copied data folder, without Google. (The look picker: `-look ""`.)
     static func setup(_ model: AppModel) {
         sessions(model)
-        search(model)
         guard let which = UserDefaults.standard.string(forKey: "startSetup") else { return }
         let mail = model.mail
         let flow = MailSetupFlow.shared

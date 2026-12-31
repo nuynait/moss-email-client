@@ -28,6 +28,7 @@ struct ShellView: View {
         .font(Theme.mono(14))
         .accessibilityHidden(model.imagePreview != nil)
         .allowsHitTesting(model.imagePreview == nil)
+        .overlay { FindPanelLayer() }
         .overlay { if let c = model.confirm { SendConfirmOverlay(confirm: c) } }
         .overlay { if let d = model.deleteDraft { DeleteDraftOverlay(subject: d.subject) } }
         .overlay { if let p = model.draftPicker { DraftPickerOverlay(picker: p) } }
@@ -95,8 +96,7 @@ struct ShellView: View {
             case 5: MailListView(title: "SENT")
             case 6: MailListView(title: "ALL MAIL")
             case 4: DraftsView()
-            case 8 where model.hub.globalOpen: TerminalGlobalPage(search: model.hub.global)
-            case 8: SearchResultsView(search: mail.gmailSearch)
+            case 8: TerminalResultsPage(results: model.results)
             default: TerminalSessionsView(sessions: mail.sessions, summaries: model.summaries)
             }
         case .settings: EmptyView()
@@ -151,7 +151,7 @@ struct TopBar: View {
                     let selected = model.currentTab == i + 1 && !isSettings
                     let count = tabCount(i + 1)
                     Group {
-                        if i == 7, model.hub.globalOpen { TerminalGlobalTab(search: model.hub.global, on: selected) }
+                        if i == 7 { TerminalSearchTabLabel(results: model.results, on: selected) }
                         else { Text("\(i + 1):\(name)" + (count.map { " \($0)" } ?? "")) }
                     }
                         .font(Theme.mono(13, selected ? .semibold : .regular))
@@ -429,6 +429,10 @@ struct BottomBar: View {
         if model.send.canUndo, !isDraft {
             KeyHint("u", label: "undo send → draft"); KeyHint("⌘⇧↩", label: "send now")
         }
+        TerminalFindHints(find: model.find) { pageHints }
+    }
+
+    @ViewBuilder private var pageHints: some View {
         switch model.screen {
         case .draft where model.vimEditing:
             KeyHint(":w", label: "save"); KeyHint(":wq", label: "save and return"); KeyHint(":q!", label: "discard and return")
@@ -452,13 +456,8 @@ struct BottomBar: View {
             KeyHint("j", "k", label: "message"); KeyHint("o", label: "open · close"); KeyHint("m", label: "images")
             KeyHint("e", label: "archive"); KeyHint("L", label: "track"); KeyHint("t", label: "status")
             KeyHint("d", label: "defer"); KeyHint("⇧S", label: "summarize message"); KeyHint("esc", label: "back")
-        case .tab(8) where model.hub.globalOpen:
-            KeyHint("/", label: "edit search"); KeyHint("j", "k", label: "move"); KeyHint("↩", label: "open in its account"); KeyHint("v", label: "one account")
-            KeyHint("x", label: "select"); KeyHint("D", label: "download"); KeyHint("X", label: "close global search"); KeyHint("esc", label: "back")
         case .tab(8):
-            KeyHint("/", label: "edit search"); KeyHint(".", label: "stop")
-            KeyHint("j", "k", label: "move"); KeyHint("↩", label: "open / download"); KeyHint("x", label: "select")
-            KeyHint("D", label: "download"); KeyHint("v", label: "where"); KeyHint("f", label: "filtered-out mail"); KeyHint("[", "]", label: "history"); KeyHint("esc", label: "back")
+            TerminalResultsHints(results: model.results)
         case .tab(let n) where AppModel.mailbox(forTab: n) != nil && model.groupView != nil:
             KeyHint("j", "k", label: "thread"); KeyHint("o", label: "open"); KeyHint("L", label: "track")
             KeyHint("t", label: "status"); KeyHint("d", label: "defer")
@@ -467,9 +466,7 @@ struct BottomBar: View {
             KeyHint("j", "k", label: "move"); KeyHint("l", label: "check"); KeyHint("o", label: "look inside")
             KeyHint("/", label: "search"); KeyHint("↩", label: model.link?.editing == nil ? "link" : "save"); KeyHint("esc", label: "cancel")
         case .tab(let n) where AppModel.mailbox(forTab: n) != nil:
-            if mail.searchActive {
-                KeyHint("↩", label: "keep results"); KeyHint("⇧↩", label: "all of Gmail"); KeyHint("esc", label: "clear")
-            } else if !mail.marked.isEmpty {
+            if !mail.marked.isEmpty {
                 Text("\(mail.marked.count) SELECTED").font(Theme.mono(11.5, .semibold)).foregroundStyle(Color(hex: 0x1A1408))
                     .padding(.horizontal, 6).padding(.vertical, 2).background(Theme.amber)
                 KeyHint("x", label: "select · unselect"); KeyHint("⇧S", label: "summarize all"); KeyHint("l", label: "link all")
@@ -493,6 +490,39 @@ struct BottomBar: View {
         default:
             KeyHint("1", "9", label: "tabs")
         }
+    }
+}
+
+/// The keys of the search while its panel is open, else the page's.
+private struct TerminalFindHints<Page: View>: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject var find: PageFind
+    @ViewBuilder let page: () -> Page
+
+    var body: some View {
+        if let set = MailHints.find(model, inText: false) {
+            TerminalHints(set: set)
+        } else { page() }
+    }
+}
+
+/// The search page's keys: the same ones as in the Mail look, so only what does something now.
+private struct TerminalResultsHints: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject var results: MailResults
+
+    var body: some View {
+        if results.current?.running == true { KeyHint(".", label: "stop") }
+        TerminalHints(set: MailHints.screenSet(model, thread: nil, inText: false))
+    }
+}
+
+/// Hints of the Mail look's bar, in lower case.
+private struct TerminalHints: View {
+    let set: MailHintSet
+
+    var body: some View {
+        ForEach(set.hints, id: \.self) { h in KeyHint(keys: h.keys, label: h.label.prefix(1).lowercased() + h.label.dropFirst()) }
     }
 }
 

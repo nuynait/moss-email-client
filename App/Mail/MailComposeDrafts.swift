@@ -6,6 +6,7 @@ import SwiftUI
 struct MailDraftsTab: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var mail: MailController
+    @EnvironmentObject private var found: ListFind
 
     var body: some View {
         let drafts = model.draftList
@@ -76,7 +77,8 @@ struct MailDraftsTab: View {
             .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 4)
             ForEach(g.drafts) { d in
                 let i = index[d.draftId] ?? 0
-                MailDraftRow(draft: d, firstLine: model.firstLine(of: d), selected: i == model.draftsRow, showSubject: g.threadId == nil)
+                MailDraftRow(draft: d, firstLine: model.firstLine(of: d), selected: i == model.draftsRow, showSubject: g.threadId == nil,
+                             find: found.row(d.draftId, current: i == model.draftsRow))
                     .id(d.draftId)
                     .onTapGesture {
                         model.draftsRow = i
@@ -124,22 +126,26 @@ struct MailDraftRow: View {
     let firstLine: String
     let selected: Bool
     var showSubject = false
+    var find: RowFind?
     @EnvironmentObject private var model: AppModel
     @State private var hovering = false
 
     var body: some View {
+        let texts = [showSubject ? draft.subject : "", to, firstLine.isEmpty ? "Empty draft" : firstLine]
+        let marks = RowFind.marks(find, texts)
         HStack(spacing: 14) {
             MailKindTag(mode: draft.mode, long: true)
                 .frame(width: 96, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(to).font(MS.font(13, .semibold)).foregroundStyle(MS.ink).lineLimit(1)
+                    Text(marks[1]).font(MS.font(13, .semibold)).foregroundStyle(MS.ink).lineLimit(1)
                     if showSubject, !draft.subject.isEmpty {
-                        Text("· \(draft.subject)").font(MS.body).foregroundStyle(MS.ink2).lineLimit(1)
+                        (Text("· ") + Text(marks[0])).font(MS.body).foregroundStyle(MS.ink2).lineLimit(1)
                     }
                 }
-                Text(firstLine.isEmpty ? "Empty draft" : firstLine)
+                Text(marks[2])
                     .font(MS.body).foregroundStyle(firstLine.isEmpty ? MS.faint : MS.ink3).lineLimit(1)
+                if let find, find.inside > 0 { InsidePill(count: find.inside, current: find.current && !find.shows(texts), what: "the draft") }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             MailDraftTags(draft: draft)
