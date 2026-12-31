@@ -188,7 +188,7 @@ struct MailSessionCenterView: View {
                 Text(running == 0 ? "none running" : "\(running) running").foregroundStyle(MS.muted)
                     .contentTransition(.numericText())
                 Spacer()
-                MButton("New", icon: "plus", kind: .primary, help: "New agent session: search your mail, help you write (n)") {
+                MButton("New", icon: "plus", kind: .primary, help: "New agent session: search your mail, help you write (c)") {
                     model.startMailAppAgent()
                 }
             }
@@ -236,7 +236,7 @@ struct MailSessionCenterView: View {
             Text("No agent sessions yet").font(MS.font(17, .bold))
             Text("Agents start here when you ask for a summary or a follow-up. You can also start one to search your mail or help you write.")
                 .foregroundStyle(MS.muted).multilineTextAlignment(.center).frame(maxWidth: 380)
-            MButton("New Session", icon: "plus", kind: .primary, small: false, help: "New agent session (n)") { model.startMailAppAgent() }
+            MButton("New Session", icon: "plus", kind: .primary, small: false, help: "New agent session (c)") { model.startMailAppAgent() }
                 .padding(.top, 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -515,7 +515,7 @@ extension AppModel {
         }
     }
 
-    /// `n`: an app agent the person talks to in its pane: finds email and helps write (it reads the gmail skill).
+    /// `c`: an app agent the person talks to in its pane: finds email and helps write (it reads the gmail skill).
     func startMailAppAgent() {
         let sessions = mail.sessions
         agentPicker = AgentPicker(title: "New agent session · search your mail, help you write") { [weak self] choice in
@@ -567,7 +567,7 @@ extension AppModel {
         case "j": move(1)
         case "k": move(-1)
         case "G": select(list.last?.id)
-        case "n": startMailAppAgent()
+        case "c": startMailAppAgent()
         case "X": askStopAllMailSessions()
         case "i": if selected != nil { center.messageFocusTick += 1 }
         case "t":

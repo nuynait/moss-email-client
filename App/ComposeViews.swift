@@ -208,7 +208,7 @@ struct ComposeView: View {
 }
 
 /// "Send this email?" (screen SendConfirm). A send you started in the app: a short confirm. An agent's request
-/// (`mossmail send`): the whole email to read first (`SendReview`). `↩` starts the 10 s hold either way.
+/// (`mossmail send`): the whole email to read first (`SendReview`). `⌘↩` starts the 10 s hold either way.
 struct SendConfirmOverlay: View {
     let confirm: AppModel.SendConfirm
     @EnvironmentObject private var model: AppModel
@@ -253,12 +253,13 @@ struct SendConfirmOverlay: View {
             }
             MossLabelBand(confirm: confirm, compact: true)
             HStack(spacing: 12) {
-                HStack(spacing: 8) { KeyCap("↩"); Text("send").font(Theme.mono(14, .semibold)) }
+                HStack(spacing: 8) { KeyCap("⌘↩"); Text("send").font(Theme.mono(14, .semibold)) }
                     .foregroundStyle(Theme.background).padding(.horizontal, 14).padding(.vertical, 6).background(Theme.amber)
                 HStack(spacing: 8) { KeyCap("esc"); Text("back").font(Theme.mono(14)) }
                     .foregroundStyle(Theme.text).padding(.horizontal, 12).padding(.vertical, 5)
                     .overlay(Rectangle().stroke(Theme.border, lineWidth: 1))
                 Spacer()
+                SendKeyHint(tick: model.sendHint) { Text("⌘↩ sends").font(Theme.mono(12.5, .semibold)).foregroundStyle(Theme.amber) }
                 Text("10 s hold ·").font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
                 KeyHint("u", label: "undo")
             }
@@ -273,7 +274,7 @@ struct SendConfirmOverlay: View {
 /// An agent asked to send (`mossmail send`): every header and the whole body, scrolled with ⌃D ⌃U (j k, g G). The
 /// body shows as the plain text the agent wrote; `h` switches to the page the recipients' mail app draws; `s` swaps
 /// the signature at the end for the next of the account's signatures (then none).
-/// `↩` sends, `e` opens the draft to change it, `esc` declines (the agent is told).
+/// `⌘↩` sends, `e` opens the draft to change it, `esc` declines (the agent is told).
 struct SendReview: View {
     let confirm: AppModel.SendConfirm
     @EnvironmentObject private var mail: MailController
@@ -290,7 +291,7 @@ struct SendReview: View {
                 StateTag(text: "FROM \((confirm.requestedBy ?? "agent").uppercased())", fg: Color(hex: 0x4FD1A1), bg: Color(hex: 0x10291F), border: nil)
                 Text("\(r.modeLabel) · rev \(r.rev) · \(Format.ago(r.updatedAt))").font(Theme.mono(13)).foregroundStyle(Theme.dimmer)
                 Spacer()
-                Text("nothing is sent until you press ↩").font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
+                Text("nothing is sent until you press ⌘↩").font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
             }
             .padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 14)
             Rectangle().fill(Theme.border).frame(height: 1)
@@ -386,7 +387,7 @@ struct SendReview: View {
 
     private var buttons: some View {
             HStack(spacing: 12) {
-                HStack(spacing: 8) { KeyCap("↩"); Text(model.hub.several ? "send from \(model.accountTitle)" : "send").font(Theme.mono(14, .semibold)).lineLimit(1) }
+                HStack(spacing: 8) { KeyCap("⌘↩"); Text(model.hub.several ? "send from \(model.accountTitle)" : "send").font(Theme.mono(14, .semibold)).lineLimit(1) }
                     .foregroundStyle(Theme.background).padding(.horizontal, 16).padding(.vertical, 7).background(Theme.amber)
                 HStack(spacing: 8) { KeyCap("e"); Text("edit the draft").font(Theme.mono(14)) }
                     .foregroundStyle(Theme.text).padding(.horizontal, 12).padding(.vertical, 6)
@@ -395,6 +396,7 @@ struct SendReview: View {
                     .foregroundStyle(Theme.text).padding(.horizontal, 12).padding(.vertical, 6)
                     .overlay(Rectangle().stroke(Theme.border, lineWidth: 1))
                 Spacer()
+                SendKeyHint(tick: model.sendHint) { Text("⌘↩ sends").font(Theme.mono(13, .semibold)).foregroundStyle(Theme.amber) }
                 Text("sends after a 10 s hold ·").font(Theme.mono(13)).foregroundStyle(Theme.dimmer)
                 KeyHint("u", label: "undo")
             }

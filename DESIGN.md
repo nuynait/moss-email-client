@@ -270,7 +270,7 @@ it (undo list, §23.3).
 - Status line: who last edited (you / MOSS / session name), saved state,
   "changed outside — reload / keep mine" when someone else edited while you
   typed.
-- `⌘↩` send (confirm sheet: recipients and subject, `↩` to confirm, `esc`
+- `⌘↩` send (confirm sheet: recipients and subject, `⌘↩` to confirm, `esc`
   to cancel), `⌘S` settle a version, `esc` close (keeps the draft), `⌘⌫` delete draft
   (confirm; outside the text, where ⌘⌫ deletes to the line start). See §39 for drafts per topic and versions.
 
@@ -534,7 +534,7 @@ A draft is a folder `accounts/<acct>/drafts/<draftId>/`:
 
 - Only the app sends (`⌘↩` + confirm). An agent may *request* a send with
   `mossmail send`; the app brings up the same confirm screen and only the
-  user's `↩` sends (§23.4). Every send is held 10 s first (§23.3).
+  user's `⌘↩` sends (§23.4). Every send is held 10 s first (§23.3).
 - After Gmail accepts it, the app: writes `sent/<yyyy-mm>/<draftId>.json`
   (headers, Gmail message id, sent time, body hash), appends a `draft.sent`
   event to `events.jsonl`, deletes the draft folder, and restarts the reply
@@ -1091,7 +1091,7 @@ and an earlier one disagree, this section wins.
 ### 23.4 Agent-requested send
 
 - `mossmail send <draftId>` (from MOSS, the gmail skill, any session) brings
-  the app forward with the Send confirm screen for that draft. `↩` sends
+  the app forward with the Send confirm screen for that draft. `⌘↩` sends
   (with the 10 s hold), `esc` cancels. The command returns `sent` or
   `cancelled`; a `draft.sent` / `draft.send-cancelled` event goes to
   `events.jsonl` for every session.
@@ -1920,7 +1920,7 @@ OAuth client marked "for an AI-powered agent"; the app's own client (sync, sendi
   your draft last). `mossmail draft show` prints a NOTE and `youEdited: true` so the agent keeps your edits.
 - **The header** says `N more drafts on this topic · M by an agent ⌘O` and the version (`v7 · editing v8 ⌘Y`).
 - **`⌘O` draft list:** the topic's drafts (or the new emails), newest first, with tags and a preview of the one
-  under the cursor; `↩` loads it (the open one is settled and kept), `n` new, `x x` delete (not the open one).
+  under the cursor; `↩` loads it (the open one is settled and kept), `c` new, `x x` delete (not the open one).
 - **`4:drafts`** groups AGENT DRAFTS, then YOUR DRAFTS; inside each, one group per topic (◆ subject) and one for
   new emails (✎), newest first. Each row shows REPLY / REPLY ALL / FORWARD / NEW.
 - **Versions** (`drafts/<id>/versions/v<n>.json`, full snapshots: recipients, subject, attachments, text):

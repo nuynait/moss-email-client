@@ -1273,6 +1273,9 @@ final class AppModel: ObservableObject {
         reloadDrafts()
     }
 
+    /// Counts the plain `↩` presses on the confirm: it doesn't send, and the window says what does.
+    @Published var sendHint = 0
+
     /// `⌘↩`: save, then the confirm sheet.
     func requestSend(draftId: String? = nil, requestedBy: String? = nil) {
         Task {
@@ -1370,7 +1373,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// `↩` on the confirm: the 10 s hold starts and the draft closes.
+    /// `⌘↩` on the confirm: the 10 s hold starts and the draft closes.
     func confirmSend() {
         guard let c = confirm else { return }
         confirm = nil
@@ -1583,6 +1586,11 @@ final class AppModel: ObservableObject {
             let shifted = flags.contains(.shift)
             // ⌘⇧↩ during a send's 10 s: it goes out now (`u` calls it back).
             if isReturn, shifted, send.canUndo, confirm == nil { send.sendNow(); return true }
+            // The question before sending: only ⌘↩ sends, and never the press that opened it, held down.
+            if isReturn, !shifted, let c = confirm, agentAccess.approval == nil, question == nil {
+                if !event.isARepeat, c.picking == nil { confirmSend() }
+                return true
+            }
             if confirm == nil, deleteDraft == nil,
                handleDraftCommand(event, chars: chars.lowercased(), shifted: shifted, isReturn: isReturn, inText: inText) {
                 return true
@@ -1656,8 +1664,8 @@ final class AppModel: ObservableObject {
         if let c = confirm {
             if c.full {
                 if sendAccountKey(chars, keyCode: event.keyCode, isEscape: isEscape, isReturn: isReturn) { return true }
-                // The agent's request: read it (⌃D ⌃U, j k, g G; h text / as sent; s swap signature), then ↩ sends, e edits,
-                // esc declines.
+                // The agent's request: read it (⌃D ⌃U, j k, g G; h text / as sent; s swap signature), then ⌘↩ sends (above),
+                // e edits, esc declines.
                 if flags == [.control], chars.lowercased() == "d" || chars.lowercased() == "u" {
                     reviewScroller.halfPage(down: chars.lowercased() == "d"); return true
                 }
@@ -1674,12 +1682,12 @@ final class AppModel: ObservableObject {
                 case "L": toggleSendTracking()
                 default:
                     if isEscape { declineSendRequest(edit: false) }
-                    if isReturn { confirmSend() }
+                    if isReturn { sendHint += 1 }
                 }
                 return true
             }
             if isEscape { confirm = nil; compose?.focusEditor(); return true }
-            if isReturn { confirmSend(); return true }
+            if isReturn { sendHint += 1; return true }
             if chars == "L" { toggleSendTracking(); return true }
             return true
         }
@@ -1934,7 +1942,7 @@ final class AppModel: ObservableObject {
         let isDelete = event.keyCode == 51
         if case .draft = screen, let c = compose {
             switch (chars, shifted) {
-            case _ where isReturn && !shifted: requestSend(); return true
+            case _ where isReturn && !shifted: if !event.isARepeat { requestSend() }; return true
             case ("s", false):
                 Task {
                     let v = await c.settle()
@@ -1960,7 +1968,7 @@ final class AppModel: ObservableObject {
             }
         }
         if case .tab(4) = screen, draftList.indices.contains(draftsRow) {
-            if isReturn && !shifted { requestSend(draftId: draftList[draftsRow].draftId); return true }
+            if isReturn && !shifted { if !event.isARepeat { requestSend(draftId: draftList[draftsRow].draftId) }; return true }
             if isDelete && !shifted { deleteDraft = draftList[draftsRow]; return true }
         }
         return false

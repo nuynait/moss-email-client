@@ -42,7 +42,7 @@ struct TerminalSessionsView: View {
                 Text(list.isEmpty ? "none yet" : "\(list.count) session\(list.count == 1 ? "" : "s") · \(running) running")
                     .font(Theme.mono(13)).foregroundStyle(Theme.dimmer)
                 Spacer()
-                KeyHint("n", label: "new session")
+                KeyHint("c", label: "new session")
                 if running > 0 { KeyHint("⇧X", label: "stop all") }
             }
             .padding(.horizontal, 20).frame(height: 50)
@@ -57,7 +57,7 @@ struct TerminalSessionsView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("no agent sessions yet").foregroundStyle(Theme.dim)
                     Text("agents start here when you ask for a summary or a follow-up").foregroundStyle(Theme.dimmer)
-                    KeyHint("n", label: "start one to search your mail or to help you write")
+                    KeyHint("c", label: "start one to search your mail or to help you write")
                     Spacer()
                 }
                 .font(Theme.mono(13.5)).padding(20).frame(maxWidth: .infinity, alignment: .leading)

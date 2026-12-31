@@ -242,7 +242,7 @@ struct TerminalSendBand: View {
                 .background(i == row ? Theme.panelRaised : .clear).contentShape(Rectangle())
                 .onTapGesture { hub.send(from: m, insteadOf: model) }
             }
-            HStack(spacing: 14) { KeyHint("j", "k", label: "move"); KeyHint("↩", label: "send from it"); KeyHint("esc", label: "close") }
+            HStack(spacing: 14) { KeyHint("j", "k", label: "move"); KeyHint("↩", label: "use this account"); KeyHint("esc", label: "close") }
                 .padding(.horizontal, 24).padding(.vertical, 9)
         }
         .font(Theme.mono(13)).background(Theme.panel)

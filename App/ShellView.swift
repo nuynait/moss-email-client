@@ -304,9 +304,9 @@ struct AskingHints: View {
             if a.approval.choices.contains(where: { $0.id == "ALLOW_TOOL_ALWAYS" }) { KeyHint("a", label: "always allow this tool") }
             KeyHint("esc", label: "don't allow")
         } else if model.confirm?.picking != nil {
-            KeyHint("j", "k", label: "move"); KeyHint("↩", label: "send from it"); KeyHint("esc", label: "close")
+            KeyHint("j", "k", label: "move"); KeyHint("↩", label: "use this account"); KeyHint("esc", label: "close")
         } else if let c = model.confirm {
-            KeyHint("↩", label: "send"); KeyHint("e", label: "edit"); KeyHint("esc", label: "don't send")
+            KeyHint("⌘↩", label: "send"); KeyHint("e", label: "edit"); KeyHint("esc", label: "don't send")
             KeyHint("h", label: model.reviewAsSent ? "show text" : "show as sent"); KeyHint("s", label: "swap signature")
             if c.canChangeAccount, model.hub.senders.count > 1 { KeyHint("a", label: "change account") }
             KeyHint("y", label: "versions")
@@ -367,7 +367,7 @@ struct BottomBar: View {
         } else if model.confirm?.full == true {
             AskingHints(model: model)
         } else if let c = model.confirm {
-            KeyHint("↩", label: "send"); KeyHint("esc", label: "back to draft")
+            KeyHint("⌘↩", label: "send"); KeyHint("esc", label: "back to draft")
             KeyHint("⇧L", label: c.track ? "don't track" : "track")
         } else if model.deleteDraft != nil {
             KeyHint("↩", label: "delete"); KeyHint("esc", label: "keep it")
@@ -489,7 +489,7 @@ struct BottomBar: View {
             }
         case .tab(7):
             KeyHint("j", "k", label: "session"); KeyHint("↩", label: "thread"); KeyHint("t", label: "terminal"); KeyHint("i", label: "tell the agent")
-            KeyHint("n", label: "new"); KeyHint("s", label: "stop"); KeyHint("x", label: "delete"); KeyHint("⇧X", label: "stop all")
+            KeyHint("c", label: "new"); KeyHint("s", label: "stop"); KeyHint("x", label: "delete"); KeyHint("⇧X", label: "stop all")
         default:
             KeyHint("1", "9", label: "tabs")
         }

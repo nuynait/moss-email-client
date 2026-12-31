@@ -83,7 +83,7 @@ enum MailHints {
         }
         if let c = m.confirm {
             guard c.full else { return sendConfirm }
-            if c.picking != nil { return MailHintSet(hints: [H("j k", "Move"), H("↩", "Send from it"), .esc("Close")]) }
+            if c.picking != nil { return MailHintSet(hints: [H("j k", "Move"), H("↩", "Use this account"), .esc("Close")]) }
             var set = sendRequest
             if c.canChangeAccount, m.hub.senders.count > 1 { set.hints.insert(H("a", "Change account"), at: min(3, set.hints.count)) }
             return set
@@ -176,7 +176,7 @@ enum MailHints {
         case .tab(7):
             if inText { return MailHintSet(hints: [H("↩", "Send to the agent"), .esc("Leave the field")], right: .cmd) }
             return MailHintSet(hints: [H("j k", "Move"), H("↩", "Open its thread"), H("t", "Type in the terminal"),
-                                       H("i", "Message the agent"), H("d", "Open its draft"), H("n", "New session"), H("s", "Stop"),
+                                       H("i", "Message the agent"), H("d", "Open its draft"), H("c", "New session"), H("s", "Stop"),
                                        H("x", "Delete")])
         case .tab(8) where m.hub.globalOpen:
             if inText {
@@ -249,11 +249,11 @@ enum MailHints {
     private static let statusPicker = MailHintSet(hints: [H("j k", "Move"), H("↩", "Set"), H("1–4 d c", "Pick"), H("a", "Auto"), .esc("Cancel")])
     private static let deferPicker = MailHintSet(hints: [H("1", "Tomorrow"), H("2", "In 2 days"), H("3", "Next Monday"), H("4", "In a week"),
                                                          H("c", "Type a date"), H("↩", "Defer"), .esc("Cancel")])
-    private static let sendConfirm = MailHintSet(hints: [H("↩", "Send"), H("⇧L", "Track on · off"), .esc("Back to the draft")])
-    private static let sendRequest = MailHintSet(hints: [H("↩", "Send"), H("e", "Edit in the draft"), .esc("Don't send"), H("j k", "Scroll"),
+    private static let sendConfirm = MailHintSet(hints: [H("⌘↩", "Send"), H("⇧L", "Track on · off"), .esc("Back to the draft")])
+    private static let sendRequest = MailHintSet(hints: [H("⌘↩", "Send"), H("e", "Edit in the draft"), .esc("Don't send"), H("j k", "Scroll"),
                                                          H("⌃D ⌃U", "Half a page"), H("h", "Show as sent"), H("s", "Swap signature"),
                                                          H("y", "Versions"), H("⇧L", "Track")])
-    private static let draftList = MailHintSet(hints: [H("j k", "Move"), H("↩", "Load"), H("n", "New draft"), H("xx", "Delete"),
+    private static let draftList = MailHintSet(hints: [H("j k", "Move"), H("↩", "Load"), H("c", "New draft"), H("xx", "Delete"),
                                                        .esc("Back to the draft")])
     private static let vim = MailHintSet(chip: "Vim", note: "Every key goes to Vim",
                                          hints: [H(":w", "Save"), H(":wq", "Save and return"), H(":q!", "Discard and return")], right: .none)

@@ -79,9 +79,10 @@ struct MailSendReview: View {
             .font(MS.small).foregroundStyle(MS.muted)
             .padding(.top, 12).padding(.bottom, 16)
             HStack(spacing: 8) {
+                SendKeyHint(tick: model.sendHint) { Text("⌘Enter sends").font(MS.font(12.5, .semibold)).foregroundStyle(MS.accent) }
                 Spacer()
                 MButton("Cancel", small: false, help: "Back to the draft (esc)") { model.confirm = nil; model.compose?.focusEditor() }
-                MButton("Send", icon: "paperplane.fill", kind: .primary, small: false, help: "Send (↩) · 10 seconds to undo (u)") { model.confirmSend() }
+                MButton("Send", icon: "paperplane.fill", kind: .primary, small: false, help: "Send (⌘↩) · 10 seconds to undo (u)") { model.confirmSend() }
             }
         }
         .padding(.horizontal, 24).padding(.vertical, 22)
@@ -91,9 +92,28 @@ struct MailSendReview: View {
     }
 }
 
+/// After a plain `↩` in the question before sending: what sends, for a moment.
+struct SendKeyHint<Words: View>: View {
+    let tick: Int
+    @ViewBuilder let words: () -> Words
+    @State private var shown = false
+
+    var body: some View {
+        words().fixedSize()
+            .opacity(shown ? 1 : 0)
+            .accessibilityHidden(!shown)
+            .task(id: tick) {
+                guard tick > 0 else { return }
+                withAnimation(.easeOut(duration: 0.12)) { shown = true }
+                do { try await Task.sleep(for: .seconds(2.5)) } catch { return }
+                withAnimation(.easeOut(duration: 0.3)) { shown = false }
+            }
+    }
+}
+
 // MARK: an agent asks to send
 
-/// `mossmail send`: the whole email to read before anything goes out. ↩ sends, e edits, esc declines (the agent
+/// `mossmail send`: the whole email to read before anything goes out. ⌘↩ sends, e edits, esc declines (the agent
 /// is told); h text / as sent, s signature, y versions, ⇧L the tracking label, j k ⌃D ⌃U scroll.
 ///
 /// The sheet grows with the window up to `maxWidth` × `maxHeight` and always keeps `margin` clear around it, so a
@@ -173,13 +193,14 @@ struct MailAgentReview: View {
             .font(MS.small).foregroundStyle(MS.muted)
             .padding(.top, 14).padding(.bottom, 18)
             HStack(spacing: 8) {
+                SendKeyHint(tick: model.sendHint) { Text("⌘Enter sends").font(MS.font(12.5, .semibold)).foregroundStyle(MS.accent) }
                 Spacer(minLength: 16)
                 MButton("Don't Send", small: false, help: "Don't send · \(who) is told (esc)") { model.declineSendRequest(edit: false) }
                 MButton("Edit First", icon: "pencil", small: false, help: "Open it in the draft to change it · not sent (e)") {
                     model.declineSendRequest(edit: true)
                 }
                 MButton(model.hub.several ? "Send from \(model.accountTitle)" : "Send", icon: "paperplane.fill", kind: .primary, small: false,
-                        help: "Send (↩) · 10 seconds to undo (u)", logName: "Send") { model.confirmSend() }
+                        help: "Send (⌘↩) · 10 seconds to undo (u)", logName: "Send") { model.confirmSend() }
             }
         }
     }
@@ -590,7 +611,7 @@ struct MailDraftsPanel: View {
             Rectangle().fill(MS.line).frame(height: 1).padding(.vertical, 4)
             HStack(spacing: 8) {
                 MButton("New draft", icon: "plus", kind: .ghost, help: "A new draft of the same sort; the open one is kept (⌘N or n)") {
-                    model.handleDraftPicker(picker, chars: "n", isEscape: false, isReturn: false)
+                    model.handleDraftPicker(picker, chars: "c", isEscape: false, isReturn: false)
                 }
                 Spacer()
                 MButton("Open", kind: .primary, help: "Load the picked draft (↩) · the open one is kept") { load(picker.row) }

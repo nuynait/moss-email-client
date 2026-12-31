@@ -125,7 +125,7 @@ extension AppModel {
         case "k": p.row = max(0, p.row - 1)
         case "g": p.row = 0
         case "G": p.row = max(0, p.rows.count - 1)
-        case "n": draftPicker = nil; newDraftHere(); return
+        case "c": draftPicker = nil; newDraftHere(); return
         case "x":
             guard p.rows.indices.contains(p.row) else { break }
             let d = p.rows[p.row]
@@ -476,7 +476,7 @@ struct DraftPickerOverlay: View {
         HStack(spacing: 14) {
             KeyHint("j", "k", label: "move")
             KeyHint("↩", label: "load it (the open one is kept)")
-            KeyHint("n", label: "new draft")
+            KeyHint("c", label: "new draft")
             KeyHint("x x", label: "delete")
             KeyHint("esc", label: "back to the draft")
             Spacer()
