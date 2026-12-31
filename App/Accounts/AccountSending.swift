@@ -1,8 +1,9 @@
 import MossMailCore
 import SwiftUI
 
-// Sending with several accounts (DESIGN.md §46): the account in a wide band over an agent's send request, Change Account
-// for a new email, and another account's question or countdown over the account on screen.
+// Sending with several accounts (DESIGN.md §46): the account in a wide band over every question before sending, the account
+// list of a new email (its From line, and Change Account in the question), and another account's question or countdown
+// over the account on screen.
 
 extension AccountHub {
     /// The accounts an email can go out from.
@@ -19,21 +20,62 @@ extension AccountHub {
         }
     }
 
-    /// Change Account: the new email moves to `other`, and the same question goes on there.
+    /// Change Account: the new email moves to `other`, and the same question goes on there. The person's own email takes the
+    /// app along to that account; an agent's request comes over whatever is on screen.
     func send(from other: AppModel, insteadOf m: AppModel) {
         guard var c = m.confirm, c.canChangeAccount else { return }
         c.picking = nil
         m.confirm = c
-        guard other !== m, let mine = m.mail.drafts, let theirs = other.mail.drafts, let email = other.mail.account?.email else { return }
+        guard other !== m else { return }
+        let id = c.record.draftId, track = c.track
+        if let open = m.compose, open.record.draftId == id, !c.full {
+            changeAccount(of: open, in: m, to: other) { other.askToSend(id, track: track) }
+            return
+        }
+        guard let r = move(id, from: m, to: other) else { return }
+        m.confirm = nil
+        if c.full { other.showSendRequest(r, track: track, forward: false); return }
+        let tab = m.currentTab
+        show(other) { other.goTab(tab); other.askToSend(id, track: track) }
+    }
+
+    private func move(_ id: String, from m: AppModel, to other: AppModel) -> DraftRecord? {
+        guard let mine = m.mail.drafts, let theirs = other.mail.drafts, let email = other.mail.account?.email else { return nil }
         do {
-            let r = try mine.move(c.record.draftId, to: theirs, email: email)
-            m.confirm = nil
+            let r = try mine.move(id, to: theirs, email: email)
             m.reloadDrafts()
             other.reloadDrafts()
-            other.showSendRequest(r, track: c.track, forward: false)
+            return r
         } catch {
             current.mail.notice = "still from \(m.accountTitle): \(error)"
-            AppLog.shared.write(.error, "send", "\(c.record.draftId) didn't change its account: \(error)")
+            AppLog.shared.write(.error, "send", "\(id) didn't change its account: \(error)")
+            return nil
+        }
+    }
+
+    /// From: the open new email moves to `other` with everything in it and stays open, so the app goes along to that
+    /// account, on the same tab. The account it was in is as if the draft had been closed.
+    func changeAccount(of c: ComposeModel, in m: AppModel, to other: AppModel, then: (() -> Void)? = nil) {
+        guard other !== m, c.canChangeAccount else { return }
+        let fresh = c.untouchedFresh, id = c.record.draftId, start = c.cursorNow
+        Task {
+            guard await c.save() else { return }
+            // A draft open over there is kept as it is there; one page has room for one.
+            if let open = other.compose { _ = await other.leave(open); if other.compose === open { other.compose = nil } }
+            guard move(id, from: m, to: other) != nil else { return }
+            m.confirm = nil
+            // The old page lets go of the keyboard before it leaves; SwiftUI would take it from the new one otherwise.
+            c.find.text?.window?.makeFirstResponder(nil)
+            c.close()
+            if m.compose === c { m.compose = nil }
+            m.backFromDraft()
+            let tab = m.currentTab
+            show(other) {
+                other.goTab(tab)
+                other.openDraft(id, fresh: fresh)
+                other.compose?.start = start
+                then?()
+            }
         }
     }
 }
@@ -42,8 +84,27 @@ extension AccountHub {
 extension AppModel: Identifiable {}
 
 extension AppModel.SendConfirm {
-    /// A reply and a forward belong to the mail they answer, and that is in one account.
-    var canChangeAccount: Bool { full && record.kind == .new && record.threadId == nil }
+    var canChangeAccount: Bool { record.staysInAccount == nil }
+}
+
+extension DraftRecord {
+    /// A reply and a forward belong to the mail they answer, and that is in one account. nil: any account can send it.
+    var staysInAccount: String? {
+        if kind == .new, threadId == nil { return nil }
+        return "a \(kind == .forward ? "forward" : kind == .reply ? "reply" : "topic's email") stays in its account"
+    }
+}
+
+extension ComposeModel {
+    var canChangeAccount: Bool { record.staysInAccount == nil }
+
+    /// Where the cursor is, for the same draft on a page of its own a moment later.
+    var cursorNow: Start {
+        if let before { return before }
+        if let field { return .field(field) }
+        guard let t = find.text, t.window?.firstResponder === t else { return .nowhere }
+        return .text(t.selectedRange())
+    }
 }
 
 extension AppModel {
@@ -51,32 +112,85 @@ extension AppModel {
         (mail.drafts?.list() ?? []).filter { $0.status == .sendRequested && $0.recipientCount > 0 }
     }
 
-    /// `a` on an agent's request for a new email: the accounts it can go out from.
+    /// `a` in a draft outside its text, or a click on From: the accounts the new email can go out from.
+    func pickDraftAccount() {
+        guard let c = compose, hub.senders.count > 1 else { return }
+        if c.picking != nil { closeDraftAccounts(c); return }
+        if let why = c.record.staysInAccount { mail.notice = why; return }
+        // The keys are the list's while it is open; the cursor comes back after it.
+        c.before = c.cursorNow
+        c.field = nil
+        c.find.text?.window?.makeFirstResponder(nil)
+        c.picking = hub.senders.firstIndex { $0 === self } ?? 0
+    }
+
+    func closeDraftAccounts(_ c: ComposeModel) {
+        c.picking = nil
+        switch c.before {
+        case .text: c.focusText?()
+        case .field(let f): c.field = f
+        default: break
+        }
+        c.before = nil
+    }
+
+    func sendDraft(from other: AppModel) {
+        guard let c = compose else { return }
+        if other === self { closeDraftAccounts(c); return }
+        let start = c.cursorNow
+        c.picking = nil
+        c.before = start
+        hub.changeAccount(of: c, in: self, to: other)
+    }
+
+    func draftAccountKey(_ c: ComposeModel, _ chars: String, keyCode: UInt16, isEscape: Bool, isReturn: Bool) {
+        switch AccountPick.key(chars, keyCode: keyCode, isEscape: isEscape, isReturn: isReturn, row: c.picking ?? 0, of: hub.senders.count) {
+        case .move(let row): c.picking = row
+        case .use(let i): sendDraft(from: hub.senders[i])
+        case .close: closeDraftAccounts(c)
+        case .none: break
+        }
+    }
+
+    /// `a` in the question before sending a new email: the same list.
     func pickSendAccount() {
-        guard var c = confirm, c.canChangeAccount, hub.senders.count > 1 else { return }
+        guard var c = confirm, hub.senders.count > 1 else { return }
+        if let why = c.record.staysInAccount { hub.current.mail.notice = why; return }
         c.picking = c.picking == nil ? hub.senders.firstIndex { $0 === self } ?? 0 : nil
         confirm = c
     }
 
-    /// Keys while that list is open: `j k` move, `↩` or its number picks, `esc` closes.
     func sendAccountKey(_ chars: String, keyCode: UInt16, isEscape: Bool, isReturn: Bool) -> Bool {
         guard var c = confirm, let row = c.picking else { return false }
-        let all = hub.senders
-        if let n = Int(chars), all.indices.contains(n - 1) { hub.send(from: all[n - 1], insteadOf: self); return true }
-        if isReturn { if all.indices.contains(row) { hub.send(from: all[row], insteadOf: self) }; return true }
-        if chars == "j" || keyCode == 125 { c.picking = min(row + 1, all.count - 1) }
-        else if chars == "k" || keyCode == 126 { c.picking = max(row - 1, 0) }
-        else if isEscape || chars == "a" { c.picking = nil }
-        confirm = c
+        switch AccountPick.key(chars, keyCode: keyCode, isEscape: isEscape, isReturn: isReturn, row: row, of: hub.senders.count) {
+        case .move(let row): c.picking = row; confirm = c
+        case .use(let i): hub.send(from: hub.senders[i], insteadOf: self)
+        case .close: c.picking = nil; confirm = c
+        case .none: break
+        }
         return true
+    }
+}
+
+/// The keys of the account list: `j k` move, `↩` or a number picks, `esc` or `a` closes.
+enum AccountPick {
+    case move(Int), use(Int), close, none
+
+    static func key(_ chars: String, keyCode: UInt16, isEscape: Bool, isReturn: Bool, row: Int, of count: Int) -> AccountPick {
+        if let n = Int(chars), (1...count).contains(n) { return .use(n - 1) }
+        if isReturn { return .use(min(row, count - 1)) }
+        if chars == "j" || keyCode == 125 { return .move(min(row + 1, count - 1)) }
+        if chars == "k" || keyCode == 126 { return .move(max(row - 1, 0)) }
+        return isEscape || chars == "a" ? .close : .none
     }
 }
 
 // MARK: Mail look
 
-/// The top of an agent's send request: which account this goes out from, too large to miss.
+/// The top of every question before sending: which account this goes out from, too large to miss.
 struct MailSendBand: View {
     let confirm: AppModel.SendConfirm
+    var margin: CGFloat = 28
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var hub: AccountHub
 
@@ -93,9 +207,8 @@ struct MailSendBand: View {
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 12)
-            if !confirm.canChangeAccount {
-                Label("A \(confirm.record.kind == .forward ? "forward" : "reply") stays in its account", systemImage: "lock.fill")
-                    .font(MS.font(12.5, .medium)).fixedSize()
+            if let why = confirm.record.staysInAccount {
+                Label(why.capitalizedFirst, systemImage: "lock.fill").font(MS.font(12.5, .medium)).fixedSize()
             } else if hub.senders.count > 1 {
                 Button(action: model.pickSendAccount) {
                     HStack(spacing: 7) {
@@ -112,21 +225,23 @@ struct MailSendBand: View {
             }
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 28).padding(.vertical, 15)
+        .padding(.horizontal, margin).padding(.vertical, 15)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(color.solid)
     }
 }
 
-struct MailSendAccountMenu: View {
+/// The accounts a new email can go out from: under its From line and under Change Account.
+struct MailAccountList: View {
     let row: Int
+    let use: (AppModel) -> Void
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var hub: AccountHub
 
     var body: some View {
         VStack(spacing: 2) {
             ForEach(Array(hub.senders.enumerated()), id: \.offset) { i, m in
-                Button { hub.send(from: m, insteadOf: model) } label: {
+                Button { use(m) } label: {
                     HStack(spacing: 11) {
                         AccountTile(letter: m.accountLetter, color: hub.color(of: m), size: 30)
                         VStack(alignment: .leading, spacing: 2) {
@@ -138,7 +253,9 @@ struct MailSendAccountMenu: View {
                         }
                         .lineLimit(1)
                         Spacer(minLength: 8)
-                        if m === model { Image(systemName: "checkmark").font(MS.font(12, .semibold)).foregroundStyle(MS.accent) }
+                        if i < 9 { Kbd("\(i + 1)") }
+                        Image(systemName: "checkmark").font(MS.font(12, .semibold)).foregroundStyle(MS.accent).opacity(m === model ? 1 : 0)
+                            .accessibilityHidden(m !== model)
                     }
                     .padding(.horizontal, 10).padding(.vertical, 8)
                     .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(i == row ? MS.selBg : .clear))
@@ -148,8 +265,6 @@ struct MailSendAccountMenu: View {
             }
         }
         .padding(6)
-        .frame(width: 430)
-        .msFloating(radius: 14)
     }
 }
 
@@ -213,8 +328,8 @@ struct TerminalSendBand: View {
                 Text("SENDING FROM \(model.accountTitle.uppercased())").font(Theme.mono(18, .semibold)).kerning(1).lineLimit(1)
                 Text(model.mail.account?.email ?? "").font(Theme.mono(13.5, .medium)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 12)
-                if !confirm.canChangeAccount {
-                    Text("a \(confirm.record.kind == .forward ? "forward" : "reply") stays in its account").font(Theme.mono(12.5)).fixedSize()
+                if let why = confirm.record.staysInAccount {
+                    Text(why).font(Theme.mono(12.5)).fixedSize()
                 } else if hub.senders.count > 1 {
                     HStack(spacing: 7) { KeyCap("a"); Text("change account").font(Theme.mono(12.5, .medium)) }.fixedSize()
                 }
@@ -222,11 +337,18 @@ struct TerminalSendBand: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 24).frame(height: 52)
             .background(hub.color(of: model).solid)
-            if let row = confirm.picking { list(row) }
+            if let row = confirm.picking { TerminalAccountList(row: row) { hub.send(from: $0, insteadOf: model) } }
         }
     }
+}
 
-    private func list(_ row: Int) -> some View {
+struct TerminalAccountList: View {
+    let row: Int
+    let use: (AppModel) -> Void
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var hub: AccountHub
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(hub.senders.enumerated()), id: \.offset) { i, m in
                 HStack(spacing: 10) {
@@ -240,7 +362,7 @@ struct TerminalSendBand: View {
                 }
                 .lineLimit(1).padding(.horizontal, 24).frame(height: 28)
                 .background(i == row ? Theme.panelRaised : .clear).contentShape(Rectangle())
-                .onTapGesture { hub.send(from: m, insteadOf: model) }
+                .onTapGesture { use(m) }
             }
             HStack(spacing: 14) { KeyHint("j", "k", label: "move"); KeyHint("↩", label: "use this account"); KeyHint("esc", label: "close") }
                 .padding(.horizontal, 24).padding(.vertical, 9)

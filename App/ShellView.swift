@@ -303,14 +303,8 @@ struct AskingHints: View {
             if a.approval.choices.contains(where: { $0.id == "ALLOW_ONCE" }) { KeyHint("↩", label: "allow once") }
             if a.approval.choices.contains(where: { $0.id == "ALLOW_TOOL_ALWAYS" }) { KeyHint("a", label: "always allow this tool") }
             KeyHint("esc", label: "don't allow")
-        } else if model.confirm?.picking != nil {
-            KeyHint("j", "k", label: "move"); KeyHint("↩", label: "use this account"); KeyHint("esc", label: "close")
-        } else if let c = model.confirm {
-            KeyHint("⌘↩", label: "send"); KeyHint("e", label: "edit"); KeyHint("esc", label: "don't send")
-            KeyHint("h", label: model.reviewAsSent ? "show text" : "show as sent"); KeyHint("s", label: "swap signature")
-            if c.canChangeAccount, model.hub.senders.count > 1 { KeyHint("a", label: "change account") }
-            KeyHint("y", label: "versions")
-            KeyHint("⇧L", label: c.track ? "don't track" : "track")
+        } else if model.confirm != nil {
+            TerminalSendHints(find: model.sendFind.box)
         }
     }
 }
@@ -364,11 +358,8 @@ struct BottomBar: View {
             KeyHint("s", label: access.signedIn ? "done" : "skip")
         } else if model.versionsView != nil || model.draftPicker != nil {
             Text("drafts · versions").font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
-        } else if model.confirm?.full == true {
+        } else if model.confirm != nil {
             AskingHints(model: model)
-        } else if let c = model.confirm {
-            KeyHint("⌘↩", label: "send"); KeyHint("esc", label: "back to draft")
-            KeyHint("⇧L", label: c.track ? "don't track" : "track")
         } else if model.deleteDraft != nil {
             KeyHint("↩", label: "delete"); KeyHint("esc", label: "keep it")
         } else if case .settings = model.screen {
@@ -434,6 +425,8 @@ struct BottomBar: View {
 
     @ViewBuilder private var pageHints: some View {
         switch model.screen {
+        case .draft where model.compose?.picking != nil:
+            TerminalHints(set: MailHints.accounts(model))
         case .draft where model.vimEditing:
             KeyHint(":w", label: "save"); KeyHint(":wq", label: "save and return"); KeyHint(":q!", label: "discard and return")
             Text("· the rest of the window waits until you leave Vim").font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
@@ -515,6 +508,14 @@ private struct TerminalResultsHints: View {
         if results.current?.running == true { KeyHint(".", label: "stop") }
         TerminalHints(set: MailHints.screenSet(model, thread: nil, inText: false))
     }
+}
+
+/// The question before sending: the Mail look's hints.
+private struct TerminalSendHints: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject var find: PageFind
+
+    var body: some View { if let c = model.confirm { TerminalHints(set: MailHints.send(c, model)) } }
 }
 
 /// Hints of the Mail look's bar, in lower case.

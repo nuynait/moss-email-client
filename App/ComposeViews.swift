@@ -22,7 +22,7 @@ struct ComposeView: View {
         }
         .onChange(of: compose.field) { _, f in focus = f }
         .onChange(of: focus) { _, f in if f != nil { compose.field = f } }
-        .onAppear { if compose.record.toAddresses.isEmpty && compose.record.kind != .reply { compose.field = .to } }
+        .onAppear { if let f = compose.startField { compose.field = f } }
     }
 
     private var header: some View {
@@ -90,7 +90,10 @@ struct ComposeView: View {
 
     private var fields: some View {
         VStack(alignment: .leading, spacing: 2) {
-            fixedRow("FROM", (model.hub.several ? "\(model.accountTitle) · " : "") + (mail.account?.email ?? compose.record.from))
+            if model.hub.several { fromRow } else { fixedRow("FROM", mail.account?.email ?? compose.record.from) }
+            if let row = compose.picking {
+                TerminalAccountList(row: row) { model.sendDraft(from: $0) }.overlay(Rectangle().stroke(Theme.border, lineWidth: 1)).padding(.vertical, 4)
+            }
             fieldRow("TO", .to, $compose.to, "name@example.com, …")
             fieldRow("CC", .cc, $compose.cc, "")
                 .overlay(alignment: .trailing) {
@@ -130,6 +133,19 @@ struct ComposeView: View {
             }
         }
         .padding(.horizontal, 12).padding(.bottom, 10)
+    }
+
+    private var fromRow: some View {
+        HStack(spacing: 0) {
+            Text("FROM").font(Theme.mono(11.5)).foregroundStyle(compose.picking != nil ? Theme.amber : Theme.faint).frame(width: 98, alignment: .leading)
+            Text(model.accountTitle).font(Theme.mono(13.5, .semibold)).foregroundStyle(model.hub.color(of: model).terminal)
+            Text(" · \(mail.account?.email ?? compose.record.from)").font(Theme.mono(13.5)).foregroundStyle(Theme.text)
+            Spacer()
+            if compose.canChangeAccount, model.hub.senders.count > 1 { KeyHint("a", label: "change account").padding(.trailing, 2) }
+        }
+        .lineLimit(1).padding(.horizontal, 8).frame(height: 24)
+        .contentShape(Rectangle())
+        .onTapGesture { if compose.canChangeAccount { model.pickDraftAccount() } }
     }
 
     private func fixedRow(_ label: String, _ value: String) -> some View {
@@ -175,7 +191,7 @@ struct ComposeView: View {
             VStack(alignment: .leading, spacing: 4) {
                 if let why = compose.vimMissing { Text(why).font(Theme.mono(12.5)).foregroundStyle(Theme.amber).padding(.leading, 14) }
                 BodyTextEditor(compose: compose, columns: compose.settings.wrapWidth,
-                               focusOnAppear: compose.record.kind == .reply || !compose.record.toAddresses.isEmpty,
+                               focusOnAppear: compose.startsInText,
                                onFocus: { [weak model] in model?.draftTextFocused = $0 })
                     .overlay(alignment: .topLeading) {
                         WrapGuideLine()
@@ -216,11 +232,18 @@ struct SendConfirmOverlay: View {
     var body: some View {
         ZStack {
             Color.black.opacity(0.6).ignoresSafeArea()
-            if confirm.full { SendReview(confirm: confirm).padding(36) } else { short }
+            if confirm.full { SendReview(confirm: confirm, find: model.sendFind).padding(36) } else { SendQuestion(confirm: confirm, find: model.sendFind).padding(36) }
         }
     }
+}
 
-    private var short: some View {
+/// For a send started in the app: from which account, to whom, and the text.
+private struct SendQuestion: View {
+    let confirm: AppModel.SendConfirm
+    @ObservedObject var find: SendFind
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
         let r = confirm.record
         let s = MarkdownLite.summary(confirm.body)
         let to = r.toAddresses + r.ccAddresses + r.bccAddresses
@@ -228,7 +251,18 @@ struct SendConfirmOverlay: View {
         var facts = ["\(s.paragraphs) paragraph\(s.paragraphs == 1 ? "" : "s")"]
         if s.codeBlocks > 0 { facts.append("\(s.codeBlocks) code block\(s.codeBlocks == 1 ? "" : "s")") }
         if !r.attachments.isEmpty { facts.append("\(r.attachments.count) attachment\(r.attachments.count == 1 ? "" : "s")") }
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(alignment: .leading, spacing: 0) {
+            if model.hub.several { TerminalSendBand(confirm: confirm) }
+            question(r, names: names, facts: facts)
+                .overlay(alignment: .topTrailing) { SendFindPanel(find: find).padding(10) }
+        }
+        .frame(maxWidth: 780)
+        .background(Color(hex: 0x11120D))
+        .overlay(Rectangle().stroke(Theme.amber, lineWidth: 1))
+    }
+
+    private func question(_ r: DraftRecord, names: String, facts: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 Text("SEND?").font(Theme.mono(15, .semibold)).foregroundStyle(Theme.amber).kerning(1)
                 Text(r.modeLabel).font(Theme.mono(13)).foregroundStyle(Theme.dimmer)
@@ -236,14 +270,6 @@ struct SendConfirmOverlay: View {
             }
             VStack(alignment: .leading, spacing: 5) {
                 Text(r.subject.isEmpty ? "(no subject)" : r.subject).font(Theme.mono(14, .medium)).foregroundStyle(Theme.bright).lineLimit(1)
-                if model.hub.several {
-                    HStack(spacing: 8) {
-                        Text("from").foregroundStyle(Theme.faint)
-                        Text(model.accountTitle).fontWeight(.semibold).foregroundStyle(model.hub.color(of: model).terminal)
-                        Text(model.mail.account?.email ?? "").foregroundStyle(Theme.dim).lineLimit(1)
-                    }
-                    .font(Theme.mono(13))
-                }
                 HStack(spacing: 8) {
                     Text("to").foregroundStyle(Theme.faint)
                     Text(names).foregroundStyle(Theme.text).lineLimit(1)
@@ -252,8 +278,15 @@ struct SendConfirmOverlay: View {
                 Text(facts.joined(separator: " · ")).font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
             }
             MossLabelBand(confirm: confirm, compact: true)
+            // As tall as the email; it scrolls when the window is too short for it.
+            ViewThatFits(in: .vertical) {
+                text
+                ScrollView { text }
+            }
+            .background(Color(hex: 0x0C0D0A))
+            .overlay(Rectangle().stroke(Theme.border, lineWidth: 1))
             HStack(spacing: 12) {
-                HStack(spacing: 8) { KeyCap("⌘↩"); Text("send").font(Theme.mono(14, .semibold)) }
+                HStack(spacing: 8) { KeyCap("⌘↩"); Text(model.hub.several ? "send from \(model.accountTitle)" : "send").font(Theme.mono(14, .semibold)).lineLimit(1) }
                     .foregroundStyle(Theme.background).padding(.horizontal, 14).padding(.vertical, 6).background(Theme.amber)
                 HStack(spacing: 8) { KeyCap("esc"); Text("back").font(Theme.mono(14)) }
                     .foregroundStyle(Theme.text).padding(.horizontal, 12).padding(.vertical, 5)
@@ -265,9 +298,13 @@ struct SendConfirmOverlay: View {
             }
         }
         .padding(22)
-        .frame(width: 560)
-        .background(Color(hex: 0x11120D))
-        .overlay(Rectangle().stroke(Theme.amber, lineWidth: 1))
+    }
+
+    private var text: some View {
+        DraftText(text: confirm.body.trimmingCharacters(in: .whitespacesAndNewlines), marks: find.marks(asSent: false))
+            .padding(.horizontal, 18).padding(.vertical, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(ScrollFinder(driver: model.reviewScroller))
     }
 }
 
@@ -277,6 +314,7 @@ struct SendConfirmOverlay: View {
 /// `⌘↩` sends, `e` opens the draft to change it, `esc` declines (the agent is told).
 struct SendReview: View {
     let confirm: AppModel.SendConfirm
+    @ObservedObject var find: SendFind
     @EnvironmentObject private var mail: MailController
     @EnvironmentObject private var model: AppModel
 
@@ -294,6 +332,8 @@ struct SendReview: View {
                 Text("nothing is sent until you press ⌘↩").font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
             }
             .padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 14)
+            .overlay(alignment: .trailing) { SendFindPanel(find: find).padding(.trailing, 14) }
+            .zIndex(1)
             Rectangle().fill(Theme.border).frame(height: 1)
             // The envelope.
             VStack(alignment: .leading, spacing: 7) {
@@ -346,7 +386,7 @@ struct SendReview: View {
     /// The text as the agent wrote it, in the app's own colours.
     private func asText(_ r: DraftRecord) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            DraftText(text: confirm.body.trimmingCharacters(in: .whitespacesAndNewlines))
+            DraftText(text: confirm.body.trimmingCharacters(in: .whitespacesAndNewlines), marks: find.marks(asSent: false))
             if let q = confirm.quoted {
                 HStack(spacing: 8) {
                     Rectangle().fill(Theme.border).frame(width: 2)
@@ -365,9 +405,10 @@ struct SendReview: View {
 
     /// The page the recipients' mail app draws (light, the Markdown-lite blocks formatted).
     private func asSent(_ r: DraftRecord) -> some View {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(Array(MarkdownLite.blocks(confirm.body).enumerated()), id: \.offset) { _, block in
-                        blockView(block)
+                let marks = find.marks(asSent: true)
+                return VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(MarkdownLite.blocks(confirm.body).enumerated()), id: \.offset) { i, block in
+                        blockView(block, marks[part: i])
                     }
                     if let q = confirm.quoted {
                         HStack(spacing: 8) {
@@ -456,18 +497,19 @@ struct SendReview: View {
     }
 
     /// The body the way a mail app shows it (the light page Gmail draws), one block at a time.
-    @ViewBuilder private func blockView(_ block: MarkdownLite.Block) -> some View {
+    @ViewBuilder private func blockView(_ block: MarkdownLite.Block, _ mark: FindMarks?) -> some View {
         let ink = Color(hex: 0x1F2328)
         switch block {
         case .paragraph(let lines):
-            Text(lines.joined(separator: "\n")).font(.system(size: 14.5)).foregroundStyle(ink).lineSpacing(3)
+            MarkedText(lines.joined(separator: "\n"), mark).font(.system(size: 14.5)).foregroundStyle(ink).lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         case .list(let items):
+            let each = mark?.split(items.count) { [items[$0]] }
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                ForEach(Array(items.enumerated()), id: \.offset) { k, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("•").foregroundStyle(ink)
-                        Text(item).foregroundStyle(ink).fixedSize(horizontal: false, vertical: true)
+                        MarkedText(item, each[part: k]).foregroundStyle(ink).fixedSize(horizontal: false, vertical: true)
                     }
                     .font(.system(size: 14.5))
                 }
@@ -475,11 +517,11 @@ struct SendReview: View {
         case .quote(let lines):
             HStack(alignment: .top, spacing: 10) {
                 Rectangle().fill(Color(hex: 0xC8CCD2)).frame(width: 3)
-                Text(lines.joined(separator: "\n")).font(.system(size: 14)).foregroundStyle(Color(hex: 0x57606A))
+                MarkedText(lines.joined(separator: "\n"), mark).font(.system(size: 14)).foregroundStyle(Color(hex: 0x57606A))
                     .fixedSize(horizontal: false, vertical: true)
             }
         case .code(_, let lines):
-            Text(lines.joined(separator: "\n")).font(.system(size: 12.5, design: .monospaced)).foregroundStyle(ink)
+            MarkedText(lines.joined(separator: "\n"), mark).font(.system(size: 12.5, design: .monospaced)).foregroundStyle(ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 12).padding(.vertical, 9)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -958,15 +1000,23 @@ struct BodyTextEditor: NSViewRepresentable {
         text.defaultParagraphStyle = Coordinator.prose
         text.typingAttributes = Coordinator.proseAttributes
         text.string = compose.body
-        text.onFocus = onFocus
+        text.onFocus = { [weak find = compose.find, onFocus] on in
+            if on { find?.wentIn() }
+            onFocus?(on)
+        }
         context.coordinator.text = text
         context.coordinator.restyle(force: true)
+        compose.attach(text)
         compose.focusText = { [weak text] in
             guard let text, let window = text.window else { return }
             window.makeFirstResponder(text)
         }
         compose.insertCode = { [weak coordinator = context.coordinator] in coordinator?.insertCode() }
-        if focusOnAppear { DispatchQueue.main.async { compose.focusText?() } }
+        text.onPage = { [weak text, weak compose] in
+            text?.onPage = nil
+            if focusOnAppear { compose?.focusText?() }
+            compose?.find.goWhenThere()
+        }
         return scroll
     }
 
@@ -977,6 +1027,7 @@ struct BodyTextEditor: NSViewRepresentable {
             text.string = compose.body
             text.setSelectedRange(NSRange(location: 0, length: 0))
             context.coordinator.restyle(force: true)
+            compose.find.changed()
         }
     }
 
@@ -987,6 +1038,14 @@ struct BodyTextEditor: NSViewRepresentable {
             if ok { onFocus?(true) }
             return ok
         }
+        /// On the page, a moment after its layout.
+        var onPage: (() -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { DispatchQueue.main.async { [weak self] in self?.onPage?() } }
+        }
+
         override func resignFirstResponder() -> Bool {
             let ok = super.resignFirstResponder()
             if ok { onFocus?(false) }
@@ -1013,6 +1072,7 @@ struct BodyTextEditor: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let text else { return }
             restyle(force: false)
+            parent.compose.find.changed()
             parent.compose.body = text.string
             parent.compose.bodyChanged()
         }

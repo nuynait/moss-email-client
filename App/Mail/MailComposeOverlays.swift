@@ -23,6 +23,7 @@ struct MailComposeOverlays: View {
             if let d = model.deleteDraft {
                 MailDeleteDraft(draft: d).transition(.scale(scale: 0.96).combined(with: .opacity))
             }
+            if let c = model.compose { MailDraftAccounts(compose: c) }
             if let p = model.draftPicker {
                 MailPopover(anchor: .drafts, width: 400, dismiss: { model.handleDraftPicker(p, chars: "", isEscape: true, isReturn: false) }) {
                     MailDraftsPanel(picker: p)
@@ -49,13 +50,14 @@ struct MailComposeOverlays: View {
     private func dismissSheet() {
         if model.deleteDraft != nil { model.deleteDraft = nil; return }
         guard let c = model.confirm else { return }
-        if c.full { model.declineSendRequest(edit: false) } else { model.confirm = nil; model.compose?.focusEditor() }
+        if c.full { model.declineSendRequest(edit: false) } else { model.cancelSend() }
     }
 }
 
 // MARK: Ready to send?
 
-/// The short confirm for a send started in the app: who, what, the signature, the follow-up, how it will look.
+/// The question for a send started in the app: from which account, to whom, the signature, the follow-up and the email.
+/// It grows with a long email, as far as the window has room; the email scrolls then.
 struct MailSendReview: View {
     let confirm: AppModel.SendConfirm
     @EnvironmentObject private var model: AppModel
@@ -64,44 +66,78 @@ struct MailSendReview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text("Ready to send?").font(MS.title).foregroundStyle(MS.ink)
-                MailKindTag(mode: confirm.record.mode)
+            if model.hub.several { MailSendBand(confirm: confirm, margin: 26) }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 9) {
+                    Text("Ready to send?").font(MS.title).foregroundStyle(MS.ink)
+                    MailKindTag(mode: confirm.record.mode)
+                }
+                .padding(.bottom, 15)
+                MailEnvelope(confirm: confirm, attachments: attachments)
+                    .padding(.bottom, 16)
+                MailSentPage(confirm: confirm, find: model.sendFind, maxHeight: .infinity, scrolls: true, asText: true)
+                HStack(spacing: 8) {
+                    SendKeyHint(tick: model.sendHint) {
+                        Text("⌘Enter sends").font(MS.font(12.5, .semibold)).foregroundStyle(MS.accent)
+                    } resting: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "arrow.uturn.backward").font(MS.font(11, .semibold))
+                            Text("It waits 10 seconds, so you can still undo.")
+                        }
+                        .font(MS.small).foregroundStyle(MS.muted)
+                    }
+                    Spacer(minLength: 12)
+                    MButton("Cancel", small: false, help: "Back to the draft (esc)") { model.cancelSend() }
+                    MButton(model.hub.several ? "Send from \(model.accountTitle)" : "Send", icon: "paperplane.fill", kind: .primary, small: false,
+                            help: "Send (⌘↩) · 10 seconds to undo (u)", logName: "Send") { model.confirmSend() }
+                }
+                .padding(.top, 16)
             }
-            .padding(.bottom, 14)
-            MailEnvelope(confirm: confirm, attachments: attachments)
-                .padding(.bottom, 14)
-            MailSentPage(confirm: confirm, maxHeight: 170, asText: true)
-            HStack(spacing: 7) {
-                Image(systemName: "arrow.uturn.backward").font(MS.font(11, .semibold))
-                Text("It waits 10 seconds before going out, so you can still undo.")
-            }
-            .font(MS.small).foregroundStyle(MS.muted)
-            .padding(.top, 12).padding(.bottom, 16)
-            HStack(spacing: 8) {
-                SendKeyHint(tick: model.sendHint) { Text("⌘Enter sends").font(MS.font(12.5, .semibold)).foregroundStyle(MS.accent) }
-                Spacer()
-                MButton("Cancel", small: false, help: "Back to the draft (esc)") { model.confirm = nil; model.compose?.focusEditor() }
-                MButton("Send", icon: "paperplane.fill", kind: .primary, small: false, help: "Send (⌘↩) · 10 seconds to undo (u)") { model.confirmSend() }
-            }
+            .padding(.horizontal, 26).padding(.top, 20).padding(.bottom, 22)
+            .overlay(alignment: .topTrailing) { SendFindPanel(find: model.sendFind).padding(8) }
         }
-        .padding(.horizontal, 24).padding(.vertical, 22)
-        .frame(width: 620)
+        .frame(maxWidth: 640)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .msFloating(radius: 16)
+        .modifier(MailSendAccounts(confirm: confirm, top: 58, trailing: 26))
+        .frame(maxHeight: 820)
+        .padding(MailAgentReview.margin)
         .onAppear { attachments = MailEnvelope.sizes(confirm.record, store: mail.drafts) }
     }
 }
 
-/// After a plain `↩` in the question before sending: what sends, for a moment.
-struct SendKeyHint<Words: View>: View {
+/// Change Account's list over the question, and a click beside it that closes it.
+private struct MailSendAccounts: ViewModifier {
+    let confirm: AppModel.SendConfirm
+    let top: CGFloat, trailing: CGFloat
+    @EnvironmentObject private var model: AppModel
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .topTrailing) {
+            if let row = confirm.picking {
+                ZStack(alignment: .topTrailing) {
+                    Color.clear.contentShape(Rectangle()).onTapGesture(perform: model.pickSendAccount)
+                    MailAccountList(row: row) { model.hub.send(from: $0, insteadOf: model) }.frame(width: 450).msFloating(radius: 14).padding(.top, top).padding(.trailing, trailing)
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(MS.quick, value: confirm.picking != nil)
+    }
+}
+
+/// After a plain `↩` in the question before sending: what sends, for a moment, in place of what stands there.
+struct SendKeyHint<Words: View, Resting: View>: View {
     let tick: Int
     @ViewBuilder let words: () -> Words
+    @ViewBuilder let resting: () -> Resting
     @State private var shown = false
 
     var body: some View {
-        words().fixedSize()
-            .opacity(shown ? 1 : 0)
-            .accessibilityHidden(!shown)
+        ZStack(alignment: .leading) {
+            resting().opacity(shown ? 0 : 1)
+            words().fixedSize().opacity(shown ? 1 : 0).accessibilityHidden(!shown)
+        }
             .task(id: tick) {
                 guard tick > 0 else { return }
                 withAnimation(.easeOut(duration: 0.12)) { shown = true }
@@ -109,6 +145,10 @@ struct SendKeyHint<Words: View>: View {
                 withAnimation(.easeOut(duration: 0.3)) { shown = false }
             }
     }
+}
+
+extension SendKeyHint where Resting == EmptyView {
+    init(tick: Int, @ViewBuilder words: @escaping () -> Words) { self.init(tick: tick, words: words) { EmptyView() } }
 }
 
 // MARK: an agent asks to send
@@ -151,18 +191,12 @@ struct MailAgentReview: View {
             .background(MS.aiBg)
             body(who: who)
                 .padding(.horizontal, 28).padding(.top, 20).padding(.bottom, 22)
+                .overlay(alignment: .topTrailing) { SendFindPanel(find: model.sendFind).padding(8) }
         }
         .frame(maxWidth: Self.maxWidth)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .msFloating(radius: 16)
-        .overlay {
-            if confirm.picking != nil {
-                Color.clear.contentShape(Rectangle()).onTapGesture(perform: model.pickSendAccount)
-            }
-        }
-        .overlay(alignment: .topTrailing) {
-            if let row = confirm.picking { MailSendAccountMenu(row: row).padding(.top, 60).padding(.trailing, 28) }
-        }
+        .modifier(MailSendAccounts(confirm: confirm, top: 58, trailing: 28))
         // After the background: the frame may be larger than the sheet (it centers it); the sheet stays its size.
         .frame(maxHeight: Self.maxHeight)
         .padding(Self.margin)
@@ -185,7 +219,7 @@ struct MailAgentReview: View {
                 }
             }
             .padding(.bottom, 10)
-            MailSentPage(confirm: confirm, maxHeight: .infinity, scrolls: true, asText: !model.reviewAsSent)
+            MailSentPage(confirm: confirm, find: model.sendFind, maxHeight: .infinity, scrolls: true, asText: !model.reviewAsSent)
             HStack(spacing: 7) {
                 Image(systemName: "arrow.uturn.backward").font(MS.font(11, .semibold))
                 Text("Waits 10 seconds after Send, so you can still undo.")
@@ -231,7 +265,6 @@ struct MailEnvelope: View {
     var body: some View {
         let r = confirm.record
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 13) {
-            if !agent, model.hub.several { row("From") { MailFromAccount() } }
             row("To") { people(r.toAddresses) }
             if !r.cc.isEmpty { row("Cc") { people(r.ccAddresses) } }
             if !r.bcc.isEmpty { row("Bcc") { people(r.bccAddresses) } }
@@ -358,6 +391,7 @@ struct MailEnvelope: View {
 /// The body the way the recipients' mail app draws it (a white page), or the text as written.
 struct MailSentPage: View {
     let confirm: AppModel.SendConfirm
+    @ObservedObject var find: SendFind
     var maxHeight: CGFloat = 170
     var scrolls = false
     var asText = false
@@ -370,8 +404,9 @@ struct MailSentPage: View {
     private static let page = Color.white
 
     var body: some View {
+        let marks = find.marks(asSent: !asText)
         let content = VStack(alignment: .leading, spacing: 11) {
-            if asText { textBody } else { pageBody }
+            if asText { textBody(marks) } else { pageBody(marks) }
             if let q = confirm.quoted {
                 HStack(spacing: 8) {
                     Rectangle().fill(asText ? MS.line3 : Color(nsColor: NSColor(rgb: 0xC8CCD2))).frame(width: 3)
@@ -408,18 +443,20 @@ struct MailSentPage: View {
         .animation(MS.quick, value: asText)
     }
 
-    @ViewBuilder private var pageBody: some View {
-        ForEach(Array(MarkdownLite.blocks(confirm.body).enumerated()), id: \.offset) { _, block in
+    @ViewBuilder private func pageBody(_ marks: [FindMarks]?) -> some View {
+        ForEach(Array(MarkdownLite.blocks(confirm.body).enumerated()), id: \.offset) { i, block in
+            let mark = marks[part: i]
             switch block {
             case .paragraph(let lines):
-                Text(lines.joined(separator: "\n")).font(.system(size: 13.5)).foregroundStyle(Self.ink).lineSpacing(3)
+                MarkedText(lines.joined(separator: "\n"), mark).font(.system(size: 13.5)).foregroundStyle(Self.ink).lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             case .list(let items):
                 VStack(alignment: .leading, spacing: 3) {
-                    ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    let each = mark?.split(items.count) { [items[$0]] }
+                    ForEach(Array(items.enumerated()), id: \.offset) { k, item in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text("•")
-                            Text(item).fixedSize(horizontal: false, vertical: true)
+                            MarkedText(item, each[part: k]).fixedSize(horizontal: false, vertical: true)
                         }
                         .font(.system(size: 13.5)).foregroundStyle(Self.ink)
                     }
@@ -427,11 +464,11 @@ struct MailSentPage: View {
             case .quote(let lines):
                 HStack(alignment: .top, spacing: 10) {
                     Rectangle().fill(Color(nsColor: NSColor(rgb: 0xC8CCD2))).frame(width: 3)
-                    Text(lines.joined(separator: "\n")).font(.system(size: 13.5)).foregroundStyle(Color(nsColor: NSColor(rgb: 0x57606A)))
+                    MarkedText(lines.joined(separator: "\n"), mark).font(.system(size: 13.5)).foregroundStyle(Color(nsColor: NSColor(rgb: 0x57606A)))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             case .code(_, let lines):
-                Text(lines.joined(separator: "\n")).font(.system(size: 12, design: .monospaced)).foregroundStyle(Self.ink)
+                MarkedText(lines.joined(separator: "\n"), mark).font(.system(size: 12, design: .monospaced)).foregroundStyle(Self.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -442,14 +479,14 @@ struct MailSentPage: View {
     }
 
     /// The text as written: prose in the app's font, fenced code in its own box.
-    @ViewBuilder private var textBody: some View {
-        ForEach(Array(MailTextParts.split(confirm.body.trimmingCharacters(in: .whitespacesAndNewlines)).enumerated()), id: \.offset) { _, part in
+    @ViewBuilder private func textBody(_ marks: [FindMarks]?) -> some View {
+        ForEach(Array(MailTextParts.split(confirm.body.trimmingCharacters(in: .whitespacesAndNewlines)).enumerated()), id: \.offset) { i, part in
             switch part {
             case .prose(let t):
-                Text(t).font(MS.font(13.5)).foregroundStyle(MS.ink).lineSpacing(3)
+                MarkedText(t, marks[part: i]).font(MS.font(13.5)).foregroundStyle(MS.ink).lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             case .code(let t):
-                Text(t.isEmpty ? " " : t).font(MS.mono(12)).foregroundStyle(MS.ink2)
+                MarkedText(t.isEmpty ? " " : t, marks[part: i]).font(MS.mono(12)).foregroundStyle(MS.ink2)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -469,7 +506,10 @@ struct MailSentPage: View {
 
 /// A draft's text in prose and fenced code parts.
 enum MailTextParts {
-    enum Part { case prose(String), code(String) }
+    enum Part {
+        case prose(String), code(String)
+        var text: String { switch self { case .prose(let t), .code(let t): return t } }
+    }
 
     static func split(_ text: String) -> [Part] {
         var out: [Part] = []
@@ -548,12 +588,31 @@ struct MailDeleteDraft: View {
     }
 }
 
-// MARK: popovers (⌘O, ⌘Y)
+/// The accounts under a new email's From line.
+private struct MailDraftAccounts: View {
+    @ObservedObject var compose: ComposeModel
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        ZStack {
+            if let row = compose.picking {
+                MailPopover(anchor: .from, width: 450, leading: true, dismiss: { model.closeDraftAccounts(compose) }) {
+                    MailAccountList(row: row) { model.sendDraft(from: $0) }
+                }
+            }
+        }
+        .animation(MS.quick, value: compose.picking != nil)
+    }
+}
+
+// MARK: popovers (⌘O, ⌘Y, From)
 
 /// A floating panel under the button that opened it (or under the top right of the window); a click outside closes.
 struct MailPopover<Content: View>: View {
     let anchor: MailComposeAnchors.Key?
     let width: CGFloat
+    /// It begins where the button begins, instead of ending where it ends.
+    var leading = false
     let dismiss: () -> Void
     @ViewBuilder let content: () -> Content
 
@@ -561,7 +620,7 @@ struct MailPopover<Content: View>: View {
         GeometryReader { g in
             let origin = g.frame(in: .global).origin
             let a = anchor.flatMap { MailComposeAnchors.frames[$0] }
-            let x = a.map { min(max(12, $0.maxX - origin.x - width), g.size.width - width - 12) } ?? (g.size.width - width) / 2
+            let x = a.map { min(max(12, (leading ? $0.minX : $0.maxX - width) - origin.x), g.size.width - width - 12) } ?? (g.size.width - width) / 2
             let y = a.map { $0.maxY - origin.y + 6 } ?? 90
             ZStack(alignment: .topLeading) {
                 Color.black.opacity(0.001)

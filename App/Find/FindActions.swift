@@ -68,7 +68,9 @@ extension AppModel {
         case .none: findInMail()
         case .results: find.open(.mail, home: .results, text: results.current?.query ?? "")
         case .thread: find.open(.page, home: .thread)
-        case .draft: find.open(.page, home: .draft)
+        case .draft:
+            find.wasWriting = draftTextFocused
+            find.open(.page, home: .draft)
         case .topic: find.open(.page, home: .topic)
         default: find.open(.page, home: .list)
         }
@@ -92,6 +94,7 @@ extension AppModel {
         find.back = nil
         find.set(.page, home: back.home)
         restore(back)
+        compose?.start = .nowhere
         find.focus()
     }
 
@@ -107,7 +110,10 @@ extension AppModel {
         let words = find.isOpen && !inResults ? find.text : ""
         let back = PageFind.Back(screen: screen, thread: threadVM, compose: compose, topic: groupView, home: find.isOpen ? find.home : homeHere)
         leavingPane { [self] in
-            if let c = compose { Task { await c.save() } }
+            if let c = compose {
+                c.start = (find.isOpen ? find.wasWriting : draftTextFocused) ? .text(c.find.text?.selectedRange() ?? NSRange()) : .nowhere
+                Task { await c.save() }
+            }
             find.behind = nil
             if find.isOpen { find.set(.mail, home: .results); find.text = words } else { find.open(.mail, home: .results) }
             find.back = back
@@ -131,7 +137,17 @@ extension AppModel {
 
     private func restore(_ back: PageFind.Back) {
         groupView = back.topic
-        if let c = back.compose { compose = c; _ = c.syncFromDisk() }
+        if let c = back.compose {
+            // Sent or deleted meanwhile, by an agent: its list.
+            guard c.store.load(c.record.draftId) != nil else { 
+                c.close()
+                if case .draft(_, let n, _) = back.screen { goTab(n) }
+                mail.notice = "the draft is gone · it was sent or deleted"
+                return
+            }
+            compose = c
+            _ = c.syncFromDisk()
+        }
         if let vm = back.thread { vm.load(from: mail); threadVM = vm }
         screen = back.screen
     }
@@ -142,8 +158,15 @@ extension AppModel {
         if find.mode == .mail { backFromMail(); return true }
         // An email or a topic opened from a list or from results: back there, with the search.
         if findIsInside { find.blur(); return false }
-        find.close()
+        closePageFind()
         return true
+    }
+
+    /// A draft that was being written in when the search began goes on, unless `↩` went to its matches.
+    private func closePageFind() {
+        let write = find.wasWriting && !find.entered
+        find.close()
+        if write, case .draft = screen { compose?.focusEditor() }
     }
 
     /// The page was opened from the one the search began on.
@@ -151,6 +174,7 @@ extension AppModel {
         switch findPlace {
         case .thread: return find.home != .thread
         case .topic: return find.home != .topic
+        case .draft: return find.home != .draft
         default: return false
         }
     }
@@ -165,7 +189,7 @@ extension AppModel {
 
     /// The panel's ✕.
     func closeFindPanel() {
-        guard find.mode == .mail else { find.close(); return }
+        guard find.mode == .mail else { closePageFind(); return }
         results.keep()
         find.hide()
     }
@@ -190,9 +214,10 @@ extension AppModel {
             results.search(words, in: gmail ? .gmail : .mac)
             return
         }
-        guard !words.isEmpty else { find.close(); return }
+        guard !words.isEmpty else { closePageFind(); return }
         find.blur()
         find.entered = true
+        find.wasWriting = false
         switch findPlace {
         case .list, .topic, .link, .drafts, .results:
             find.list.whenReady { [weak self] in
@@ -207,7 +232,10 @@ extension AppModel {
                 self.find.entered = false
                 self.find.focus()
             }
-        case .draft, .none: break
+        case .draft(let c):
+            if let f = find.finder { c.find.look(for: f) }
+            if !c.find.start() { find.entered = false; find.focus() }
+        case .none: break
         }
     }
 
@@ -216,7 +244,8 @@ extension AppModel {
         switch findPlace {
         case .list, .topic, .link, .drafts, .results: if let id = find.list.next(from: findRow, by: by) { findRow = id }
         case .thread(let vm): vm.find.step(by)
-        case .draft, .none: break
+        case .draft(let c): c.find.step(by)
+        case .none: break
         }
     }
 
@@ -228,7 +257,8 @@ extension AppModel {
         case .thread(let vm):
             guard let f = vm.find.found else { return FindSum() }
             return FindSum(count: f.places.count, current: vm.find.current.map { $0 + 1 }, ready: f.ready)
-        case .draft, .none: return FindSum(ready: true)
+        case .draft(let c): return FindSum(count: c.find.count, current: c.find.current.map { $0 + 1 }, ready: true)
+        case .none: return FindSum(ready: true)
         }
     }
 
@@ -279,6 +309,7 @@ extension AppModel {
             find.list.clear()
             threadVM?.find.clear()
             peekVM?.find.clear()
+            compose?.find.clear()
             return
         }
         switch findPlace {
@@ -297,7 +328,10 @@ extension AppModel {
             // The list beside an email opened from it keeps its marks.
             if find.home != .list { find.list.clear() }
             vm.find.look(for: finder, in: findPage(vm), go: find.home != .thread)
-        case .draft, .none:
+        case .draft(let c):
+            if find.home != .list { find.list.clear() }
+            c.find.look(for: finder, go: find.home != .draft)
+        case .none:
             if find.home != .list { find.list.clear() }
         }
     }
@@ -416,6 +450,15 @@ extension ThreadRow {
 extension AppModel {
     /// The search in a step test's `state` line.
     var findState: String {
+        let draft = compose.map { c in
+            let t = c.find.text, at = t?.selectedRange().location ?? -1, s = (t?.string ?? "") as NSString
+            return " draft@\(accountTitle)=\(c.find.current.map { "\($0 + 1)/" } ?? "")\(c.find.count) cursor=\(at)“\(at < 0 ? "" : s.substring(with: NSRange(location: at, length: min(12, s.length - at))))” field=\(c.field.map { "\($0)" } ?? "-") picking=\(c.picking ?? -1)"
+        } ?? ""
+        let ask = confirm.map { c in " ask=\(c.record.subject) picking=\(c.picking ?? -1) find=\(sendFind.box.isOpen ? "“\(sendFind.box.text)”\(sendFind.box.entered ? "↩" : "") \(sendFind.sum.current ?? 0)/\(sendFind.count)" : "-")" } ?? ""
+        return pageFindState + draft + ask
+    }
+
+    private var pageFindState: String {
         guard find.isOpen else { return "find=- results=\(results.current.map { "“\($0.query)” \($0.place) \($0.count)" } ?? "-")" }
         let s = findSum
         return "find=\(find.mode)“\(find.text)”\(find.entered ? "↩" : "")\(find.focused ? "|" : "") \(s.current.map { "\($0)/" } ?? "")\(s.count)\(s.ready ? "" : "…") home=\(find.home)"

@@ -81,16 +81,11 @@ enum MailHints {
         if let p = m.deferPicker {
             return p.typing ? MailHintSet(hints: [H("↩", "Defer"), .esc("Stop typing")], right: .cmd) : deferPicker
         }
-        if let c = m.confirm {
-            guard c.full else { return sendConfirm }
-            if c.picking != nil { return MailHintSet(hints: [H("j k", "Move"), H("↩", "Use this account"), .esc("Close")]) }
-            var set = sendRequest
-            if c.canChangeAccount, m.hub.senders.count > 1 { set.hints.insert(H("a", "Change account"), at: min(3, set.hints.count)) }
-            return set
-        }
+        if let c = m.confirm { return send(c, m) }
         if m.deleteDraft != nil { return MailHintSet(hints: [H("↩", "Delete"), .esc("Keep it")]) }
         if let v = m.versionsView { return versions(v) }
         if m.draftPicker != nil { return draftList }
+        if m.compose?.picking != nil { return accounts(m) }
         if m.vimEditing { return vim }
         if state.focus == .pane { return agentPane }
 
@@ -155,7 +150,8 @@ enum MailHints {
                 }
                 return MailHintSet(hints: hints, right: .cmd)
             }
-            return MailHintSet(hints: [H("i", "Back to the text"), H("⌘↩", "Send"), H("⌘⇧A", "Attach"), H("⌘Y", "Versions"),
+            let change = m.compose?.canChangeAccount == true && m.hub.senders.count > 1 ? [H("a", "Change account")] : []
+            return MailHintSet(hints: [H("i", "Back to the text"), H("⌘↩", "Send")] + change + [H("⌘F /", "Search"), H("⌘⇧A", "Attach"), H("⌘Y", "Versions"),
                                        H("⌘O", "Drafts"), H("⌘⌫", "Delete"), .esc("Close · kept")])
         case .thread:
             let t = t ?? MailHintThreadFlags()
@@ -250,7 +246,7 @@ enum MailHints {
         var hints = [H("n", "Next match"), H("N", "Previous")]
         switch m.screen {
         case .thread: hints += [H("j k", "Messages"), H("r", "Reply"), H("⌘F /", "Change the words"), .esc(f.home == .thread ? "Close the search" : m.threadBack)]
-        case .draft: hints += [H("i", "Write at the match"), H("⌘F /", "Change the words"), .esc("Close the search")]
+        case .draft: hints += [H("i", "Write at the match"), H("⌘F /", "Change the words"), .esc(m.findIsInside ? "Back to the list" : "Close the search")]
         default:
             if m.link != nil {
                 return MailHintSet(chip: "Linking", hints: hints + [H("l", "Check"), H("↩", m.linkHint), H("⌘F /", "Change the words"), .esc("Close the search")])
@@ -281,10 +277,31 @@ enum MailHints {
     private static let statusPicker = MailHintSet(hints: [H("j k", "Move"), H("↩", "Set"), H("1–4 d c", "Pick"), H("a", "Auto"), .esc("Cancel")])
     private static let deferPicker = MailHintSet(hints: [H("1", "Tomorrow"), H("2", "In 2 days"), H("3", "Next Monday"), H("4", "In a week"),
                                                          H("c", "Type a date"), H("↩", "Defer"), .esc("Cancel")])
-    private static let sendConfirm = MailHintSet(hints: [H("⌘↩", "Send"), H("⇧L", "Track on · off"), .esc("Back to the draft")])
-    private static let sendRequest = MailHintSet(hints: [H("⌘↩", "Send"), H("e", "Edit in the draft"), .esc("Don't send"), H("j k", "Scroll"),
-                                                         H("⌃D ⌃U", "Half a page"), H("h", "Show as sent"), H("s", "Swap signature"),
-                                                         H("y", "Versions"), H("⇧L", "Track")])
+    /// The question before sending.
+    static func send(_ c: AppModel.SendConfirm, _ m: AppModel) -> MailHintSet {
+        if c.picking != nil { return accounts(m) }
+        let f = m.sendFind.box, change = c.canChangeAccount && m.hub.senders.count > 1 ? [H("a", "Change account")] : []
+        if f.isOpen {
+            if f.focused { return MailHintSet(hints: [H("↩", "Go to the match"), .esc("Close the search"), H("⌘↩", "Send")], right: .cmd) }
+            if f.entered {
+                return MailHintSet(hints: [H("n", "Next match"), H("N", "Previous"), H("⌘F /", "Change the words"), .esc("Close the search"), H("⌘↩", "Send")])
+            }
+        }
+        let track = H("⇧L", c.track ? "Don't track" : "Track")
+        guard c.full else {
+            return MailHintSet(hints: [H("⌘↩", "Send")] + change + [H("⌘F /", "Search in the email"), .esc("Cancel"), H("j k", "Scroll"), track])
+        }
+        return MailHintSet(hints: [H("⌘↩", "Send"), H("e", "Edit in the draft"), .esc("Don't send")] + change
+                           + [H("⌘F /", "Search in the email"), H("j k", "Scroll"), H("⌃D ⌃U", "Half a page"), H("h", m.reviewAsSent ? "Show the text" : "Show as sent"),
+                              H("s", "Swap signature"), H("y", "Versions"), track])
+    }
+
+    /// The accounts a new email can go out from.
+    static func accounts(_ m: AppModel) -> MailHintSet {
+        let n = min(9, m.hub.senders.count)
+        return MailHintSet(hints: [H("j k", "Move"), H("↩", "Use this account"), H(n > 2 ? "1 … \(n)" : "1 2", "Pick"), .esc("Close the list")])
+    }
+
     private static let draftList = MailHintSet(hints: [H("j k", "Move"), H("↩", "Load"), H("c", "New draft"), H("xx", "Delete"),
                                                        .esc("Back to the draft")])
     private static let vim = MailHintSet(chip: "Vim", note: "Every key goes to Vim",
@@ -513,7 +530,11 @@ struct MailHintBar: View {
     var body: some View {
         Group {
             if let m = hub.asking {
-                MailHintRow(set: MailHints.make(m, state: state))
+                MailHintSendReader(model: m, find: m.sendFind.box)
+            } else if model.confirm != nil {
+                MailHintSendReader(model: model, find: model.sendFind.box)
+            } else if case .draft = model.screen, let c = model.compose {
+                MailHintDraftReader(compose: c, find: model.find)
             } else if case .thread = model.screen, let vm = model.threadVM {
                 MailHintThreadReader(vm: vm, find: model.find)
             } else if case .tab(8) = model.screen {
@@ -559,6 +580,23 @@ private struct MailHintSearchReader: View {
 private struct MailHintFindReader: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var state = MailHintState.shared
+    @ObservedObject var find: PageFind
+
+    var body: some View { MailHintRow(set: MailHints.make(model, state: state)) }
+}
+
+private struct MailHintSendReader: View {
+    @ObservedObject private var state = MailHintState.shared
+    @ObservedObject var model: AppModel
+    @ObservedObject var find: PageFind
+
+    var body: some View { MailHintRow(set: MailHints.make(model, state: state)) }
+}
+
+private struct MailHintDraftReader: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var state = MailHintState.shared
+    @ObservedObject var compose: ComposeModel
     @ObservedObject var find: PageFind
 
     var body: some View { MailHintRow(set: MailHints.make(model, state: state)) }

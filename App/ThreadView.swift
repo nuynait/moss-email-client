@@ -711,14 +711,14 @@ struct HTMLMessageView: NSViewRepresentable {
         func mark(_ m: FindMarks?, in view: WKWebView, again: Bool = false) {
             guard again || m != marks else { return }
             marks = m
-            if let f = m?.find { find = f }
+            if let f = m?.find as? ThreadFind { find = f }
             guard drawn else { return }
             asked += 1
             let n = asked
             WebFind.mark(view, m) { [weak self, weak view] r in
                 guard let self, let view, self.asked == n else { return }
                 self.find?.web(self.id, m == nil ? nil : r.count)
-                guard let m, let find = m.find, find.arrived < m.jump, let box = r.current else { return }
+                guard let m, let find = m.find as? ThreadFind, find.arrived < m.jump, let box = r.current else { return }
                 self.short = box.maxY > view.bounds.height && view.bounds.height < 39_999
                 if self.short { return }
                 FindAnchor.bring(box, of: view, gliding: true)

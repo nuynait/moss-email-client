@@ -30,6 +30,15 @@ final class ComposeModel: ObservableObject {
     @Published private(set) var vimMissing: String?
     /// Told when Vim opens or closes (the app disables everything else while it is open).
     var onVimChanged: ((Bool) -> Void)?
+    /// The matches of a search in the text (DESIGN.md §47).
+    let find = DraftFind()
+    /// The account list of the From line is open, with this row under the cursor (AccountSending.swift).
+    @Published var picking: Int?
+    /// Where the cursor was when that list opened.
+    var before: Start?
+    /// Where the cursor goes when the draft's page comes up. `usual`: into the text, or To while it is empty.
+    enum Start { case usual, nowhere, text(NSRange), field(Field) }
+    var start = Start.usual
     /// Puts the cursor in the plain editor (set by the editor view).
     var focusText: (() -> Void)?
     /// ⌘⇧C: a code block at the cursor, or around the selected lines (set by the editor view).
@@ -189,6 +198,31 @@ final class ComposeModel: ObservableObject {
     func focusEditor() {
         field = nil
         if let vim { vim.focusEditor?() } else { focusText?() }
+    }
+
+    /// The draft's text view, new with every time its page comes up.
+    func attach(_ text: NSTextView) {
+        if case .text(let r) = start {
+            let n = (text.string as NSString).length
+            text.setSelectedRange(NSRange(location: min(r.location, n), length: min(r.length, n - min(r.location, n))))
+        }
+        find.attach(text)
+    }
+
+    var startsInText: Bool {
+        switch start {
+        case .usual: return record.kind == .reply || !record.toAddresses.isEmpty
+        case .text: return true
+        case .nowhere, .field: return false
+        }
+    }
+
+    var startField: Field? {
+        switch start {
+        case .usual: return record.toAddresses.isEmpty && record.kind != .reply ? .to : nil
+        case .field(let f): return f
+        case .nowhere, .text: return nil
+        }
     }
 
     /// The body as it should be stored. While Vim is open, what it last wrote (`:w`) counts; its unwritten

@@ -21,6 +21,8 @@ final class PageFind: ObservableObject {
     @Published var entered = false
     /// The cursor is in the box.
     @Published fileprivate(set) var focused = false
+    /// The draft's text had the cursor when the box took it; `esc` gives it back.
+    var wasWriting = false
 
     let list = ListFind()
 
@@ -62,6 +64,7 @@ final class PageFind: ObservableObject {
         behind = nil
         words = nil
         entered = false
+        wasWriting = false
         if !text.isEmpty { text = "" }
     }
 
@@ -374,5 +377,7 @@ struct FindColors {
 
     static let mail = FindColors(mark: MS.mark, text: MS.markText, current: MS.markNow, currentText: MS.markNowText)
     static let terminal = FindColors(mark: Color(hex: 0x4A3D00), text: Color(hex: 0xFFE680), current: Theme.amber, currentText: Theme.background)
+    /// On the white page of an email as it is sent.
+    static let paper = FindColors(mark: Color(hex: 0xFFF0A3), text: Color(hex: 0x202020), current: Color(hex: 0xFF9F1C), currentText: Color(hex: 0x1A1300))
     static var now: FindColors { AccountHub.shared.look.isMail ? mail : terminal }
 }

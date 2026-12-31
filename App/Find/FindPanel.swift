@@ -148,13 +148,24 @@ private struct FindCountHere: View {
     let sum: FindSum
 
     var body: some View {
-        if case .thread(let vm) = model.findPlace { InThread(find: find, thread: vm.find) } else { FindCountNow(find: find, sum: sum) }
+        switch model.findPlace {
+        case .thread(let vm): InThread(find: find, thread: vm.find)
+        case .draft(let c): InDraft(find: find, draft: c.find)
+        default: FindCountNow(find: find, sum: sum)
+        }
     }
 
     private struct InThread: View {
         @EnvironmentObject private var model: AppModel
         let find: PageFind
         @ObservedObject var thread: ThreadFind
+        var body: some View { FindCountNow(find: find, sum: model.findSum) }
+    }
+
+    private struct InDraft: View {
+        @EnvironmentObject private var model: AppModel
+        let find: PageFind
+        @ObservedObject var draft: DraftFind
         var body: some View { FindCountNow(find: find, sum: model.findSum) }
     }
 }

@@ -120,7 +120,7 @@ The tabs across the top are your mailboxes. Everything works with the mouse, and
 - **This page** marks every match in the list, in the open email or in your draft. In a list it also looks inside the emails. `↩` goes to the first match, then `n` and `N` go to the next and the one before.
 - **All mail** (press `tab`) searches everything. `↩` looks at the mail on this Mac, `⇧↩` asks Gmail. The results stay in the **Search** tab until you close them with ✕ or search for something else.
 
-**Sending** always shows the whole email once more. After you press send there are a few seconds to take it back.
+**Sending** always shows the whole email once more, and `⌘↩` sends it. A plain `↩` never does. After that there are a few seconds to take it back.
 
 **Drafts** save themselves, and each keeps its earlier versions (`⌘Y`).
 
@@ -134,7 +134,7 @@ MOSS Mail can hold as many Gmail and Google Workspace accounts as you like. You 
 
 **Search all accounts** with `⌘⇧F`. `↩` looks at the mail on this Mac, `⇧↩` asks Gmail. The results are listed by account, and `v` shows one account only. Opening a result takes you to its account; `esc` brings you back to the search. **Global Search** stays in the title bar of every account until you close it with ✕.
 
-**Sending**: a reply goes out from the account the mail came to. A new email goes out from the account on screen, and the send question says which one that is. When an agent wants to send something, the account is in a wide colored band at the top, and for a new email you can change it there.
+**Sending**: a reply goes out from the account the mail came to. A new email starts in the account on screen. To send it from another one, click **From**, or press `a` when the cursor isn't in the text, and pick the account. The draft moves there with its text and attachments, takes that account's signature, and the app follows it. The question before sending has the account in a wide colored band at the top, also when an agent asks, and you can still change it there.
 
 **Settings → Accounts** has the order (drag them), and for each account its name, description, color, notifications, signatures, mail filters and agent access. Notifications start with the account's name.
 

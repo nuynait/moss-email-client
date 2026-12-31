@@ -220,6 +220,9 @@ final class HelpState: ObservableObject {
     /// One key press. Returns true when the page should close.
     func handle(_ event: NSEvent) -> Bool {
         let isEscape = event.keyCode == 53
+        // `⌘F` is `/`, here as everywhere.
+        let command = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if command == .command, event.charactersIgnoringModifiers?.lowercased() == "f" { search(); return false }
         if searching {
             if isEscape { searching = false; query = ""; return false }
             let f = event.modifierFlags
@@ -236,9 +239,7 @@ final class HelpState: ObservableObject {
         if isEscape { return true }
         if event.isARepeat { return false }
         if event.characters == "/", !event.modifierFlags.contains(.command), !event.modifierFlags.contains(.control) {
-            searching = true
-            pressed = []; exact = []; more = []; hits = []
-            tick += 1
+            search()
             return false
         }
         guard let s = KeyStroke(event: event) else { return false }
@@ -256,6 +257,13 @@ final class HelpState: ObservableObject {
         hits = r.all
         tick += 1
         return false
+    }
+
+    private func search() {
+        guard !searching else { return }
+        searching = true
+        pressed = []; exact = []; more = []; hits = []
+        tick += 1
     }
 
     /// Entries lit by the lookup (exact meanings and sequences that go on).

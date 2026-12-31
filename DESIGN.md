@@ -2409,8 +2409,15 @@ as it was left when you come back. Not part of this: one inbox for all accounts,
 - **Remove Account…** asks: keep the mail on this Mac (add the account again and everything is back) or delete it, with
   what exists only here (drafts, summaries). Kept mail is listed under the accounts with its size and Delete….
 - **Sending.** A reply or a forward goes out from the account that has the mail; a new email from the one on screen.
-  With several accounts, drafts and the send question have a From line. An agent's send request shows the account in a
-  wide band in its colour, and Change Account (`a`) for a new email; a reply says that it stays in its account.
+  With several accounts, every question before sending has the account in a wide band in its colour ("Sending from Work"),
+  the person's own emails and an agent's requests alike; with one account there is no band.
+- **Changing the account** (user decisions, 2026-12-31). A new email can go out from any account until it is sent: a click on
+  From, or `a` outside the text, lists the accounts (`j k`, `↩`, a number); Change Account in the question before sending has the
+  same list. The draft moves to that account's Drafts with its text and attachments, takes that account's signature, and
+  stays open with the cursor where it was: the app goes along to the account, on the same tab, and says nothing. Closing or
+  sending it stays there; the account left behind is as if the draft had been closed. An agent's request changes its account
+  without the app going anywhere. Replies and forwards say that they stay in their account. A draft that was open in the
+  other account is closed and kept.
 - **The seconds after Send** survive a switch: "Sending from Work" stays, `u` takes it back from any account, and the draft
   opens in its own. Every other undo belongs to the account on screen.
 - **Global search, ⌘⇧F**: ↩ searches this Mac, ⇧↩ Gmail, in every account. Results come per account, the one on screen
@@ -2443,7 +2450,8 @@ back; the words stay. This replaces §27, the search of §23.1 and the global se
   - *An open email*: every match of the whole thread, top to bottom: subject, summary, senders, texts. A closed email shows
     its matches in its line, or a "1 match" tag when the line doesn't have them; going there opens it. The email beside the list
     shows its matches too.
-  - *A draft*: the matches in the text. *The question before sending*: the matches in the email about to go out.
+  - *A draft*: the matches in the text. *The question before sending*: the matches in the email about to go out; the box is at the
+    top right of the question and has no All mail. `esc` closes the box first, and `⌘↩` sends also from it.
 - **Quoted text counts once.** A repeat of an email that is in the thread isn't counted. A match only in quoted text is, and
   going there opens the quoted part. (Two thirds of all stored text is such a repeat.)
 - **`n` and `N` go to the next and previous match, but only after `↩`**, which leaves the box. Before that every letter goes into
@@ -2459,7 +2467,10 @@ back; the words stay. This replaces §27, the search of §23.1 and the global se
 - **`esc` goes back one step and never closes a search of all mail**: out of the box, out of the panel, back to where the person
   came from.
 - **Drafts**: the cursor decides, as before. In the text everything is typed. `↩` in the box leaves the text for `n` and `N`; `i`
-  puts the cursor at the match; the marks stay while writing. Vim keeps its own `⌘F` and `/`.
+  puts the cursor at the match; the marks stay while writing. `esc` from the box without `↩` goes back to the text, at the old
+  cursor, when the search began while writing. A draft opened from the marked list of drafts takes the search along, any other
+  draft begins without one. Vim keeps its own `⌘F` and `/`. The marks are drawn over the text (the layout manager's temporary
+  attributes), so they are never part of the draft.
 - **Enter never sends.** `⌘↩` opens the question before sending and `⌘↩` sends from it, also an agent's request; a held key can't do
   both. A plain `↩` there says "⌘Enter sends".
 - **Linking** has the same panel. A card on top of its list names every topic that will become one, first the one where `l` was

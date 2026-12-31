@@ -434,6 +434,8 @@ final class AppModel: ObservableObject {
                        mail.$hidden.map { _ in }.eraseToAnyPublisher()] {
             change.sink { [weak self] _ in if let self, self.find.isOpen || self.find.list.found != nil { self.queueFind() } }.store(in: &forwards)
         }
+        $confirm.sink { [weak self] c in if let self { self.sendFind.show(c, asSent: c?.full == true && self.reviewAsSent) } }.store(in: &forwards)
+        $reviewAsSent.sink { [weak self] on in if let self { self.sendFind.show(self.confirm, asSent: self.confirm?.full == true && on) } }.store(in: &forwards)
         tracking.onRefresh = { [weak self] in
             guard let self else { return }
             self.summaries.autoSummarize(self.tracking)
@@ -1215,6 +1217,8 @@ final class AppModel: ObservableObject {
 
     func openDraft(_ id: String, fresh: Bool = false) {
         if !leavingAgreed, AgentFocus.unsent() != nil { leavingPane { self.openDraft(id, fresh: fresh) }; return }
+        // It waits behind a search of all mail: back to it.
+        if find.back?.compose?.record.draftId == id { backFromMail(); return }
         // The draft open now is left first (saved, settled, its open time set), so the one opened is the newest.
         if let open = compose, open.record.draftId != id {
             Task {
@@ -1231,8 +1235,18 @@ final class AppModel: ObservableObject {
         if let open = compose, open.record.draftId == id { open.focusEditor(); return }
         let quoted = r.quotedMessageId.flatMap { q in r.threadId.flatMap { MailStore(folder: mail.dataFolder, accountId: mail.account?.id ?? "").loadMessage($0, q) } }
         let c = ComposeModel(record: r, body: drafts.body(id), store: drafts, quoted: quoted, settings: AppSettings.load())
-        c.onVimChanged = { [weak self] open in self?.vimEditing = open }
+        c.onVimChanged = { [weak self] open in
+            self?.vimEditing = open
+            // Vim has a search of its own.
+            if open { self?.find.close() }
+        }
         c.fresh = fresh
+        // The search of the Drafts tab goes along into its draft. Anywhere else a draft begins without one.
+        if find.isOpen, find.mode == .page, screen == .tab(4), !fresh {
+            find.blur()
+            find.entered = true
+            c.start = .nowhere
+        } else if find.isOpen || find.back != nil { leaveFind() }
         countSiblings(c)
         compose = c
         var thread: String?
@@ -1272,20 +1286,31 @@ final class AppModel: ObservableObject {
         let note = await leave(c)
         if compose === c { compose = nil }
         if returning { mail.notice = note }
-        guard returning, case .draft(_, let n, let thread) = screen else { return }
+        guard returning, case .draft = screen else { return }
+        backFromDraft()
+        reloadDrafts()
+    }
+
+    /// The draft's page goes: back to the email it was opened from, or to its list.
+    func backFromDraft() {
+        guard case .draft(_, let n, let thread) = screen else { return }
         if let thread {
             screen = .thread(thread, returnTo: n)
             let vm = ThreadViewModel(threadId: thread, returnTab: n)
             vm.load(from: mail)
             threadVM = vm
+        } else if find.isOpen, find.home == .list {
+            // The search of its list goes on there.
+            screen = .tab(n)
         } else {
             goTab(n)
         }
-        reloadDrafts()
     }
 
     /// Counts the plain `↩` presses on the confirm: it doesn't send, and the window says what does.
     @Published var sendHint = 0
+    /// The search in the email about to go out.
+    let sendFind = SendFind()
 
     /// `⌘↩`: save, then the confirm sheet.
     func requestSend(draftId: String? = nil, requestedBy: String? = nil) {
@@ -1295,10 +1320,24 @@ final class AppModel: ObservableObject {
                 guard await c.save() else { return }
                 id = c.record.draftId
             }
-            guard let id, let drafts = mail.drafts, let r = drafts.load(id) else { return }
-            guard r.recipientCount > 0 else { mail.notice = "add at least one recipient"; return }
-            confirm = withTracking(SendConfirm(record: r, body: drafts.body(id), tracked: false, requestedBy: requestedBy))
+            if let id { askToSend(id, requestedBy: requestedBy) }
         }
+    }
+
+    func askToSend(_ id: String, requestedBy: String? = nil, track: Bool? = nil) {
+        guard let drafts = mail.drafts, let r = drafts.load(id) else { return }
+        guard r.recipientCount > 0 else { mail.notice = "add at least one recipient"; return }
+        var c = withTracking(SendConfirm(record: r, body: drafts.body(id), tracked: false, requestedBy: requestedBy))
+        if let track { c.track = track }
+        confirm = c
+        // The keys go to the question, not to the text behind it.
+        (compose?.find.text?.window ?? NSApp.keyWindow)?.makeFirstResponder(nil)
+    }
+
+    /// `esc` on the question: back to the draft.
+    func cancelSend() {
+        confirm = nil
+        compose?.focusEditor()
     }
 
     /// The thread's tracking before the send, and where the `⇧L` toggle starts.
@@ -1391,9 +1430,7 @@ final class AppModel: ObservableObject {
         if let open = compose, open.record.draftId == c.record.draftId {
             open.close()
             compose = nil
-            if case .draft(_, let n, let thread) = screen {
-                if let thread { screen = .thread(thread, returnTo: n); let vm = ThreadViewModel(threadId: thread, returnTab: n); vm.load(from: mail); threadVM = vm } else { goTab(n) }
-            }
+            backFromDraft()
         }
         send.start(draftId: c.record.draftId, track: c.track)
         reloadDrafts()
@@ -1406,9 +1443,7 @@ final class AppModel: ObservableObject {
         if let c = compose, c.record.draftId == d.draftId {
             c.close()
             compose = nil
-            if case .draft(_, let n, let thread) = screen {
-                if let thread { screen = .thread(thread, returnTo: n); let vm = ThreadViewModel(threadId: thread, returnTab: n); vm.load(from: mail); threadVM = vm } else { goTab(n) }
-            }
+            backFromDraft()
         }
         do {
             try mail.drafts?.delete(d.draftId, by: "user")
@@ -1589,6 +1624,11 @@ final class AppModel: ObservableObject {
             return true
         }
 
+        // The question before sending has a search of its own, in its email.
+        if flags == [.command], chars.lowercased() == "f", confirm != nil, confirm?.picking == nil, agentAccess.approval == nil, question == nil, versionsView == nil {
+            sendFind.open()
+            return true
+        }
         // The search on this page (DESIGN.md §47); `/` where nothing is typed.
         if flags == [.command], chars.lowercased() == "f", !isSettingsScreen, noDialog {
             openFind()
@@ -1598,6 +1638,11 @@ final class AppModel: ObservableObject {
         // The draft list (⌘O) and the version list (⌘Y) take every key while open.
         if let v = versionsView { handleVersions(v, chars: chars, isEscape: isEscape, isReturn: isReturn); return true }
         if let p = draftPicker { handleDraftPicker(p, chars: chars, isEscape: isEscape, isReturn: isReturn); return true }
+        // The account list of a draft's From line; a ⌘ key closes it and does what it does.
+        if let c = compose, c.picking != nil, confirm == nil {
+            if !flags.contains(.command) { draftAccountKey(c, chars, keyCode: event.keyCode, isEscape: isEscape, isReturn: isReturn); return true }
+            closeDraftAccounts(c)
+        }
 
         if flags.contains(.command) && !flags.contains(.option) && !flags.contains(.control) {
             let shifted = flags.contains(.shift)
@@ -1675,33 +1720,28 @@ final class AppModel: ObservableObject {
             return true
         }
         if let c = confirm {
-            if c.full {
-                if sendAccountKey(chars, keyCode: event.keyCode, isEscape: isEscape, isReturn: isReturn) { return true }
-                // The agent's request: read it (⌃D ⌃U, j k, g G; h text / as sent; s swap signature), then ⌘↩ sends (above),
-                // e edits, esc declines.
-                if flags == [.control], chars.lowercased() == "d" || chars.lowercased() == "u" {
-                    reviewScroller.halfPage(down: chars.lowercased() == "d"); return true
-                }
-                switch chars {
-                case "j": reviewScroller.scroll(by: 60)
-                case "k": reviewScroller.scroll(by: -60)
-                case "g": reviewScroller.scroll(by: -1_000_000)
-                case "G": reviewScroller.scroll(by: 1_000_000)
-                case "e": declineSendRequest(edit: true)
-                case "y": openVersions(draftId: c.record.draftId, readOnly: true)
-                case "h": reviewAsSent.toggle()
-                case "s": swapReviewSignature()
-                case "a": pickSendAccount()
-                case "L": toggleSendTracking()
-                default:
-                    if isEscape { declineSendRequest(edit: false) }
-                    if isReturn { sendHint += 1 }
-                }
-                return true
+            if sendAccountKey(chars, keyCode: event.keyCode, isEscape: isEscape, isReturn: isReturn) { return true }
+            if let r = sendFindKey(chars: chars, keyCode: event.keyCode, flags: flags, isReturn: isReturn) { return r }
+            // Read the email (⌃D ⌃U, j k, g G), then ⌘↩ sends (above). An agent's request is also turned to how it is
+            // sent (h), gets another signature (s), is changed first (e) or declined (esc).
+            if flags == [.control], chars.lowercased() == "d" || chars.lowercased() == "u" {
+                reviewScroller.halfPage(down: chars.lowercased() == "d"); return true
             }
-            if isEscape { confirm = nil; compose?.focusEditor(); return true }
-            if isReturn { sendHint += 1; return true }
-            if chars == "L" { toggleSendTracking(); return true }
+            switch chars {
+            case "j": reviewScroller.scroll(by: 60)
+            case "k": reviewScroller.scroll(by: -60)
+            case "g": reviewScroller.scroll(by: -1_000_000)
+            case "G": reviewScroller.scroll(by: 1_000_000)
+            case "a": pickSendAccount()
+            case "L": toggleSendTracking()
+            case "e" where c.full: declineSendRequest(edit: true)
+            case "y" where c.full: openVersions(draftId: c.record.draftId, readOnly: true)
+            case "h" where c.full: reviewAsSent.toggle()
+            case "s" where c.full: swapReviewSignature()
+            default:
+                if isEscape { if c.full { declineSendRequest(edit: false) } else { cancelSend() } }
+                if isReturn { sendHint += 1 }
+            }
             return true
         }
         if signOutAsk != nil { handleSignOut(chars: chars, isEscape: isEscape, isReturn: isReturn); return true }
@@ -1842,10 +1882,11 @@ final class AppModel: ObservableObject {
         if chars == "u", flags.isEmpty, send.canUndo { send.cancel(); return true }
         if case .draft = screen {
             if isEscape { leavingPane { Task { await self.closeDraft() } }; return true }
-            // `i` puts the cursor back in the text (after esc left it).
-            if chars == "i", flags.isEmpty { compose?.focusEditor(); return true }
+            // `i` puts the cursor back in the text (after esc left it), with a search at its match.
+            if chars == "i", flags.isEmpty { compose?.find.placeCursor(); compose?.focusEditor(); return true }
+            if chars == "a", flags.isEmpty { pickDraftAccount(); return true }
             if isTab { compose?.field = flags.contains(.shift) ? .subject : .to; return true }
-            if isReturn { compose?.focusEditor(); return true }
+            if isReturn { compose?.find.placeCursor(); compose?.focusEditor(); return true }
             return false
         }
         if isEscape, case .thread = screen, let vm = threadVM, vm.full { vm.full = false; return true }

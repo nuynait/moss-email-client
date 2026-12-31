@@ -23,6 +23,7 @@
 		22C8948FDA86FAFD47DF5576 /* HelpAndMenuBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 187900681CA762D42C24B8B6 /* HelpAndMenuBar.swift */; };
 		2370C5C31E21455DD72748EF /* AccountSwitcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2035D9B01E567EE5D2B1554 /* AccountSwitcher.swift */; };
 		23970A1E01EAD4941DB9EC24 /* FilterViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4603A366A94629FA2DAB3B87 /* FilterViews.swift */; };
+		242BAC525534F7244EEA7B81 /* DraftFind.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCBD459D75B16CFC6DF335A7 /* DraftFind.swift */; };
 		26FE234B68BC32F0C1BB6ECA /* MailSettingsKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D1D04364F6B65BD17A296A3 /* MailSettingsKit.swift */; };
 		292C8E133EBC26F0C59E1E63 /* MossMailCLI in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 4D53251581004D9BB13E3043 /* MossMailCLI */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		2B023D2A6E7D0751D4DD0706 /* ActivityLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB3BA2DA2686D8B9D682D08C /* ActivityLog.swift */; };
@@ -85,6 +86,7 @@
 		97202B348D6E51C8E36ABABC /* SignOut.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE28BBF51C0D3DB95380D906 /* SignOut.swift */; };
 		9A3E5A321C06BBE66479543A /* MailHintBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EA2E4E14A6AF0732D120D9A /* MailHintBar.swift */; };
 		9DBC5B86FD6E6F211C007672 /* GmailSearchController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E971D735801D8CA43726D58 /* GmailSearchController.swift */; };
+		9E94A9FA58A06CDAF4F666A5 /* SendFind.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A8EB620DD5CC0F058025779 /* SendFind.swift */; };
 		A0E49DD188ED3CE011904986 /* Drafts.swift in Sources */ = {isa = PBXBuildFile; fileRef = D29DA69360298ABFF98B4A35 /* Drafts.swift */; };
 		A59F76EC732E0B9528826E31 /* MailOverlaysHelp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4470B35B71C401F51DC3C7AC /* MailOverlaysHelp.swift */; };
 		A630A0C98CBDBD8E62F3660D /* DataMissingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E56F4902104B14317DAB76BB /* DataMissingView.swift */; };
@@ -151,6 +153,7 @@
 		04BCF6BDC8E868F5F3AC38B5 /* RichBody.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RichBody.swift; sourceTree = "<group>"; };
 		07FAD7ADC6D7F77443E5ABDC /* ImagePreviewCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImagePreviewCanvas.swift; sourceTree = "<group>"; };
 		085CC4068F3D9C1CF4609749 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		0A8EB620DD5CC0F058025779 /* SendFind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SendFind.swift; sourceTree = "<group>"; };
 		0E72DDB16F8B302871346C84 /* ThreadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadView.swift; sourceTree = "<group>"; };
 		0F8B99850B67DA45FDAA7B7C /* MailOverlaysPalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MailOverlaysPalette.swift; sourceTree = "<group>"; };
 		118C52DFDD30AB4C5EAAB956 /* MailFilterViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MailFilterViews.swift; sourceTree = "<group>"; };
@@ -242,6 +245,7 @@
 		D4AB0C1ED348DE30B88A75E1 /* AgentAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentAccess.swift; sourceTree = "<group>"; };
 		D50240BDE9B256C4ED9A9103 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		D7CA167AAA7FCB510281FBCA /* SessionBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionBrowser.swift; sourceTree = "<group>"; };
+		DCBD459D75B16CFC6DF335A7 /* DraftFind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DraftFind.swift; sourceTree = "<group>"; };
 		DD4BFC639F8BAD2A929795CE /* AgentSessions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSessions.swift; sourceTree = "<group>"; };
 		DED82361368E282D70AF0552 /* Compose.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Compose.swift; sourceTree = "<group>"; };
 		E2035D9B01E567EE5D2B1554 /* AccountSwitcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSwitcher.swift; sourceTree = "<group>"; };
@@ -290,11 +294,13 @@
 			isa = PBXGroup;
 			children = (
 				3ABE21D1EBE88C35E84AD7DD /* AllSearch.swift */,
+				DCBD459D75B16CFC6DF335A7 /* DraftFind.swift */,
 				5E0B9DBC31C5DB1552B47D62 /* FindActions.swift */,
 				4AAC21A593E7E6673353AD80 /* FindPanel.swift */,
 				FFC297AF7A2223DC73D32751 /* MailResults.swift */,
 				7365D6FC735B64B1D80C9EA7 /* PageFind.swift */,
 				D06FAB8D6E2C3C3613E8B686 /* ResultsPage.swift */,
+				0A8EB620DD5CC0F058025779 /* SendFind.swift */,
 				873E03830ED7CDFE46A72999 /* TerminalResults.swift */,
 				73B47DECC48A1E442CDD36AB /* ThreadFind.swift */,
 				7FC963B25D6BB450B9FBBD0B /* WebFind.swift */,
@@ -668,6 +674,7 @@
 				14DCD2C6B97EE743E6F630F3 /* DataFolderMonitor.swift in Sources */,
 				A630A0C98CBDBD8E62F3660D /* DataMissingView.swift in Sources */,
 				EF73F22E63142DA44432AC98 /* Diagnostics.swift in Sources */,
+				242BAC525534F7244EEA7B81 /* DraftFind.swift in Sources */,
 				5C4FC3E3A640AC08258D61E2 /* DraftLists.swift in Sources */,
 				23970A1E01EAD4941DB9EC24 /* FilterViews.swift in Sources */,
 				BEDD70487174370E5E7FAC0B /* FindActions.swift in Sources */,
@@ -726,6 +733,7 @@
 				1915E435902BC7F57BED8921 /* PageFind.swift in Sources */,
 				726EDAD8DC6505A4C33B33AC /* ResultsPage.swift in Sources */,
 				3A63CE074CBE5B8CB78F2477 /* RichBody.swift in Sources */,
+				9E94A9FA58A06CDAF4F666A5 /* SendFind.swift in Sources */,
 				BD6871FE4F817A6F19D8FC80 /* SessionBrowser.swift in Sources */,
 				79CDFA056C54B3B2F22A1368 /* SettingsView.swift in Sources */,
 				5E1D01AD5AB1B5F899A2CEB0 /* ShellView.swift in Sources */,

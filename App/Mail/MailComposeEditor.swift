@@ -65,9 +65,13 @@ struct MailBodyEditor: NSViewRepresentable {
         text.defaultParagraphStyle = Coordinator.prose
         text.typingAttributes = Coordinator.proseAttributes
         text.string = compose.body
-        text.onFocus = onFocus
+        text.onFocus = { [weak find = compose.find, onFocus] on in
+            if on { find?.wentIn() }
+            onFocus?(on)
+        }
         context.coordinator.text = text
         context.coordinator.restyle(force: true)
+        compose.attach(text)
         handle.text = text
         handle.coordinator = context.coordinator
         compose.focusText = { [weak text] in
@@ -75,7 +79,11 @@ struct MailBodyEditor: NSViewRepresentable {
             window.makeFirstResponder(text)
         }
         compose.insertCode = { [weak coordinator = context.coordinator] in coordinator?.insertCode() }
-        if focusOnAppear { DispatchQueue.main.async { compose.focusText?() } }
+        text.onPage = { [weak text, weak compose] in
+            text?.onPage = nil
+            if focusOnAppear { compose?.focusText?() }
+            compose?.find.goWhenThere()
+        }
         return scroll
     }
 
@@ -88,6 +96,7 @@ struct MailBodyEditor: NSViewRepresentable {
             let length = (compose.body as NSString).length
             text.setSelectedRange(NSRange(location: min(keep.location, length), length: 0))
             context.coordinator.restyle(force: true)
+            compose.find.changed()
         }
     }
 
@@ -98,6 +107,14 @@ struct MailBodyEditor: NSViewRepresentable {
             if ok { onFocus?(true) }
             return ok
         }
+        /// On the page, a moment after its layout.
+        var onPage: (() -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { DispatchQueue.main.async { [weak self] in self?.onPage?() } }
+        }
+
         override func resignFirstResponder() -> Bool {
             let ok = super.resignFirstResponder()
             if ok { onFocus?(false) }
@@ -124,6 +141,7 @@ struct MailBodyEditor: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let text else { return }
             restyle(force: false)
+            parent.compose.find.changed()
             parent.compose.body = text.string
             parent.compose.bodyChanged()
         }

@@ -288,6 +288,8 @@ struct ModeTag: View {
 struct DraftText: View {
     let text: String
     var size: CGFloat = 13.5
+    /// The search's marks of each part.
+    var marks: [FindMarks]?
 
     private enum Part { case prose(String), code(String?, String) }
 
@@ -324,13 +326,13 @@ struct DraftText: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+            ForEach(Array(parts.enumerated()), id: \.offset) { i, part in
                 switch part {
                 case .prose(let t):
-                    Text(t).font(Theme.mono(size)).foregroundStyle(Theme.text).lineSpacing(4)
+                    MarkedText(t, marks[part: i]).font(Theme.mono(size)).foregroundStyle(Theme.text).lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 case .code(let lang, let t):
-                    CodeBox(language: lang, text: t, size: size - 1)
+                    CodeBox(language: lang, text: t, size: size - 1, marks: marks[part: i])
                 }
             }
         }

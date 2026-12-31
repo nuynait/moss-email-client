@@ -5,7 +5,7 @@ import SwiftUI
 /// The matches of an open email (DESIGN.md §47), top to bottom: the subject, the topic's summary, then every message's
 /// sender, summary and text. Quoted text counts only where it says something the thread doesn't have elsewhere.
 @MainActor
-final class ThreadFind: ObservableObject {
+final class ThreadFind: ObservableObject, FindJumps {
     enum Part: Hashable, Sendable { case subject, topic, sender, summary, body }
 
     /// One match: the `nth` of its part. In a body the ones in the quoted text come after those in what was written.
@@ -222,16 +222,21 @@ final class ThreadFind: ObservableObject {
     }
 }
 
+/// Where marks come from. It is told when the match that was gone to is on screen.
+@MainActor protocol FindJumps: AnyObject { func arrive(_ jump: Int) }
+
 /// How one text is marked: every match pale, the one the person is at in the strong colour, which is scrolled to.
 struct FindMarks: Equatable {
     let finder: TextFinder
     /// The number of the current match in this text. nil: it is somewhere else.
     var current: Int?
     var jump = 0
-    weak var find: ThreadFind?
+    weak var find: (any FindJumps)?
+    /// On a white page, whatever the look.
+    var onPaper = false
 
     static func == (a: FindMarks, b: FindMarks) -> Bool {
-        a.current == b.current && a.jump == b.jump && a.finder == b.finder && a.find === b.find
+        a.current == b.current && a.jump == b.jump && a.finder == b.finder && a.find === b.find && a.onPaper == b.onPaper
     }
 
     /// The marks of the text that comes after `n` matches.
@@ -313,8 +318,8 @@ private struct FindHitMark: TextAttribute {}
 extension FindMarks {
     /// The text with its matches marked. The last ones are kept: a body is drawn again with every change in the window.
     @MainActor func mark(_ flow: FlowText) -> Marked {
-        let colors = FindColors.now, mail = AccountHub.shared.look.isMail
-        if let k = Self.kept.last(where: { $0.finder == finder && $0.current == current && $0.mail == mail && $0.flow == flow }) { return k.out }
+        let colors = onPaper ? FindColors.paper : FindColors.now, look = onPaper ? 2 : AccountHub.shared.look.isMail ? 1 : 0
+        if let k = Self.kept.last(where: { $0.finder == finder && $0.current == current && $0.look == look && $0.flow == flow }) { return k.out }
         var out = flow.text
         var s = String(flow.text.characters), n = 0
         let whole = 0..<s.utf8.count
@@ -336,12 +341,12 @@ extension FindMarks {
             if now { out[from..<to][FindHit.self] = true; here = true }
         }
         let marked = Marked(text: out, hasCurrent: here)
-        Self.kept.append((finder, current, mail, flow, marked))
+        Self.kept.append((finder, current, look, flow, marked))
         if Self.kept.count > 64 { Self.kept.removeFirst() }
         return marked
     }
     struct Marked { let text: AttributedString, hasCurrent: Bool }
-    @MainActor private static var kept: [(finder: TextFinder, current: Int?, mail: Bool, flow: FlowText, out: Marked)] = []
+    @MainActor private static var kept: [(finder: TextFinder, current: Int?, look: Int, flow: FlowText, out: Marked)] = []
 }
 
 extension Text {
@@ -405,7 +410,7 @@ struct FindAnchor: NSViewRepresentable {
     let marks: FindMarks
 
     final class Spot: NSView {
-        weak var find: ThreadFind?
+        weak var find: (any FindJumps)?
         var jump = 0
         private var done = 0
         private var until = Date.distantPast

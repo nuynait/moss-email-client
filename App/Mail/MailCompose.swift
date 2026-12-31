@@ -20,6 +20,7 @@ struct MailComposePane: View {
     @State private var sizes: [String: Int64] = [:]
     /// Narrow card (the writing pane is open, or a small window): the header drops words and keeps icons.
     @State private var narrow = false
+    @State private var overFrom = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -57,7 +58,7 @@ struct MailComposePane: View {
             showCc = !compose.cc.isEmpty
             signatures = model.signatureStore?.loadSignatures() ?? SignatureSettings()
             loadSizes()
-            if compose.record.toAddresses.isEmpty && compose.record.kind != .reply { compose.field = .to }
+            if let f = compose.startField { compose.field = f }
         }
     }
 
@@ -303,11 +304,36 @@ struct MailComposePane: View {
     }
 
     private var fromRow: some View {
-        MailFieldRow(label: "From") {
-            if model.hub.several { MailFromAccount() } else { Text(mail.account.map { a in a.displayName.map { "\($0) <\(a.email)>" } ?? a.email } ?? compose.record.from)
-                .font(MS.body).foregroundStyle(MS.ink3).lineLimit(1) }
-            Spacer(minLength: 0)
+        let open = compose.picking != nil
+        return MailFieldRow(label: "From", focused: open) {
+            if model.hub.senders.count > 1, compose.canChangeAccount {
+                Button { model.pickDraftAccount() } label: {
+                    HStack(spacing: 8) {
+                        MailFromAccount()
+                        Image(systemName: "chevron.down").font(MS.font(9, .bold)).foregroundStyle(MS.ink3)
+                    }
+                    .padding(.leading, 5).padding(.trailing, 9).frame(height: 28)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(open ? MS.bg : MS.hover.opacity(overFrom ? 1 : 0)))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(open || overFrom ? MS.selLine : MS.line2, lineWidth: 1))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).padding(.leading, -5)
+                .onHover { overFrom = $0 }
+                .help("Send it from another account (a, outside the text)")
+                .background(MailAnchorReader(key: .from))
+                Spacer(minLength: 8)
+                HStack(spacing: 7) { Kbd("a"); Text("changes it").font(MS.small).foregroundStyle(MS.muted) }.fixedSize()
+            } else if model.hub.several {
+                MailFromAccount()
+                Spacer(minLength: 0)
+            } else {
+                Text(mail.account.map { a in a.displayName.map { "\($0) <\(a.email)>" } ?? a.email } ?? compose.record.from)
+                    .font(MS.body).foregroundStyle(MS.ink3).lineLimit(1)
+                Spacer(minLength: 0)
+            }
         }
+        .background(open ? MS.selBg : .clear)
+        .animation(MS.quick, value: open)
     }
 
     private var subjectRow: some View {
@@ -367,7 +393,7 @@ struct MailComposePane: View {
             .transition(.opacity)
         } else {
             MailBodyEditor(compose: compose, handle: editor,
-                           focusOnAppear: compose.record.kind == .reply || !compose.record.toAddresses.isEmpty,
+                           focusOnAppear: compose.startsInText,
                            onFocus: { [weak model] in model?.draftTextFocused = $0 })
                 .overlay(alignment: .topLeading) {
                     if compose.body.isEmpty {
@@ -904,7 +930,7 @@ struct MailWritingPane: View {
 /// (not published): the panels read it when they open.
 @MainActor
 enum MailComposeAnchors {
-    enum Key { case drafts, versions }
+    enum Key { case drafts, versions, from }
     static var frames: [Key: CGRect] = [:]
 }
 
