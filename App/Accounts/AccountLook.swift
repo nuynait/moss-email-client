@@ -217,14 +217,15 @@ struct HubRoot: View {
         if update.covers {
             LibraryUpdatePage(update: update).environmentObject(hub.look)
         } else if let m = hub.current {
-            VStack(spacing: 0) { RootView().accountEnvironment(m, hub) }.id(ObjectIdentifier(m))
+            // All Accounts stays one window while the account under the cursor changes.
+            VStack(spacing: 0) { RootView().accountEnvironment(m, hub) }.id(hub.inAll ? ObjectIdentifier(hub.all) : ObjectIdentifier(m))
         }
     }
 }
 
 extension View {
     func accountEnvironment(_ m: AppModel, _ hub: AccountHub) -> some View {
-        environmentObject(hub).environmentObject(m).environmentObject(m.dataFolder).environmentObject(m.mail)
-            .environmentObject(m.mail.selection).environmentObject(m.look).environmentObject(m.find.list)
+        environmentObject(hub).environmentObject(hub.all).environmentObject(m).environmentObject(m.dataFolder).environmentObject(m.mail)
+            .environmentObject(hub.inAll ? hub.all.cursor : m.mail.selection).environmentObject(m.look).environmentObject(m.find.list)
     }
 }

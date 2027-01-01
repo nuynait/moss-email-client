@@ -4,23 +4,23 @@ import SwiftUI
 /// 4:drafts in the Mail look: agents' drafts first, then yours, each grouped by topic; then what this app sent in the
 /// last 7 days. A click opens the draft full width (Back returns here); the row menu sends or deletes it.
 struct MailDraftsTab: View {
+    @EnvironmentObject private var all: AllAccounts
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var mail: MailController
     @EnvironmentObject private var found: ListFind
 
     var body: some View {
-        let drafts = model.draftList
-        let index = Dictionary(drafts.enumerated().map { ($1.draftId, $0) }, uniquingKeysWith: { a, _ in a })
+        let drafts = model.listedDrafts.map(\.draft), cursor = model.draftCursor
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     header(drafts)
                     if drafts.isEmpty { empty }
-                    ForEach(model.draftSections) { section in
+                    ForEach(model.listedDraftSections) { section in
                         MSectionLabel(text: section.agent ? "Agent drafts" : "Your drafts", count: section.count)
                             .padding(.top, 4)
                         ForEach(section.groups) { group in
-                            topicCard(group, index: index)
+                            topicCard(group, cursor: cursor)
                         }
                     }
                     sent
@@ -30,13 +30,10 @@ struct MailDraftsTab: View {
                 .padding(.horizontal, 32).padding(.top, 22).padding(.bottom, 40)
                 .frame(maxWidth: .infinity)
             }
-            .onChange(of: model.draftsRow) { _, i in
-                guard drafts.indices.contains(i) else { return }
-                withAnimation(MS.quick) { proxy.scrollTo(drafts[i].draftId) }
-            }
+            .onChange(of: cursor) { _, id in if let id { withAnimation(MS.quick) { proxy.scrollTo(id) } } }
         }
         .background(MS.listBg)
-        .onAppear { model.reloadDrafts() }
+        .onAppear { model.hub.shown.forEach { $0.reloadDrafts() } }
     }
 
     private func header(_ drafts: [DraftRecord]) -> some View {
@@ -64,26 +61,26 @@ struct MailDraftsTab: View {
     }
 
     /// A topic (◆) or the new emails (✎), with its drafts.
-    private func topicCard(_ g: DraftGroup, index: [String: Int]) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+    private func topicCard(_ g: DraftGroup, cursor: String?) -> some View {
+        let model = g.account.flatMap(model.hub.model) ?? model
+        return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 Text(g.threadId == nil ? "✎" : "◆").font(MS.font(11, .semibold))
                 Text(g.title).font(MS.font(13, .semibold)).lineLimit(1)
                 if g.drafts.count > 1 {
                     Text("· \(g.drafts.count) drafts").font(MS.small).foregroundStyle(MS.muted)
                 }
+                if g.account != nil { Spacer(minLength: 10); AccountTag(model).fixedSize() }
             }
             .foregroundStyle(g.threadId == nil ? MS.ink : MS.accent)
             .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 4)
             ForEach(g.drafts) { d in
-                let i = index[d.draftId] ?? 0
-                MailDraftRow(draft: d, firstLine: model.firstLine(of: d), selected: i == model.draftsRow, showSubject: g.threadId == nil,
-                             find: found.row(d.draftId, current: i == model.draftsRow))
-                    .id(d.draftId)
-                    .onTapGesture {
-                        model.draftsRow = i
-                        model.openDraft(d.draftId)
-                    }
+                let id = g.account == nil ? d.draftId : model.rowKey(d.draftId)
+                MailDraftRow(draft: d, firstLine: model.firstLine(of: d), selected: id == cursor, showSubject: g.threadId == nil,
+                             find: found.row(id, current: id == cursor))
+                    .environmentObject(model)
+                    .id(id)
+                    .onTapGesture { model.onDraft(d) { model.openDraft(d.draftId) } }
             }
         }
         .padding(6)
@@ -93,15 +90,15 @@ struct MailDraftsTab: View {
     }
 
     @ViewBuilder private var sent: some View {
-        let list = model.sentList
+        let list = model.listedSent
         MSectionLabel(text: "Sent from this app · last 7 days").padding(.top, 10)
         VStack(spacing: 0) {
             if list.isEmpty {
                 Text("Nothing sent from this app in the last 7 days.").font(MS.body).foregroundStyle(MS.muted)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(12)
             }
-            ForEach(Array(list.enumerated()), id: \.element.id) { i, r in
-                MailSentRow(record: r)
+            ForEach(Array(list.enumerated()), id: \.element.record.id) { i, r in
+                MailSentRow(record: r.record, account: model.hub.inAll ? AccountTag(r.model) : nil)
                 if i < list.count - 1 { Rectangle().fill(MS.line).frame(height: 1).padding(.leading, 38) }
             }
         }
@@ -179,11 +176,11 @@ struct MailDraftRow: View {
     }
 
     @ViewBuilder private var menuItems: some View {
-        Button("Open") { model.openDraft(draft.draftId) }
-        Button("Send…") { model.requestSend(draftId: draft.draftId) }
+        Button("Open") { model.onDraft(draft) { model.openDraft(draft.draftId) } }
+        Button("Send…") { model.onDraft(draft) { model.requestSend(draftId: draft.draftId) } }
             .disabled(draft.recipientCount == 0)
         Divider()
-        Button("Delete…", role: .destructive) { model.deleteDraft = draft }
+        Button("Delete…", role: .destructive) { model.onDraft(draft) { model.deleteDraft = draft } }
     }
 
     private var menu: some View {
@@ -202,6 +199,7 @@ struct MailDraftRow: View {
 /// A sent email: subject, to whom and who wrote it, when.
 struct MailSentRow: View {
     let record: SentRecord
+    var account: AccountTag?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -214,7 +212,9 @@ struct MailSentRow: View {
             if record.tracked == true {
                 Image(systemName: "bookmark.fill").font(MS.font(10)).foregroundStyle(MS.accent).help("Tracked after sending")
             }
+            if let account { account.fixedSize() }
             Text(MailWhen.short(record.sentAt)).font(MS.small).foregroundStyle(MS.muted).lineLimit(1)
+                .frame(minWidth: account == nil ? nil : 76, alignment: .trailing)
         }
         .padding(.horizontal, 10).padding(.vertical, 9)
         .help(record.firstLine)

@@ -110,7 +110,7 @@ extension AppModel {
             return
         }
         let words = find.isOpen && !inResults ? find.text : ""
-        let back = PageFind.Back(screen: screen, thread: threadVM, compose: compose, topic: groupView, home: find.isOpen ? find.home : homeHere)
+        let back = PageFind.Back(model: self, screen: screen, thread: threadVM, compose: compose, topic: groupView, home: find.isOpen ? find.home : homeHere)
         leavingPane { [self] in
             if let c = compose {
                 c.start = (find.isOpen ? find.wasWriting : draftTextFocused) ? .text(c.find.text?.selectedRange() ?? NSRange()) : .nowhere
@@ -138,6 +138,8 @@ extension AppModel {
     }
 
     private func restore(_ back: PageFind.Back) {
+        // In All Accounts: the account whose page it was.
+        if hub.inAll, let m = back.model, m !== self, m.placeIsAll { hub.all.take(m); m.restore(back); return }
         groupView = back.topic
         if let c = back.compose {
             // Sent or deleted meanwhile, by an agent: its list.
@@ -191,10 +193,12 @@ extension AppModel {
     /// `esc` on the results: where the person was before. The search stays in its tab.
     func backFromMail() {
         if linkInMail { leaveMailWhileLinking(close: true); return }
-        let back = find.back
+        let back = find.back, account = hub.inAll ? hub.all.returnTo : nil
         results.drop()
         find.close()
         if let back { restore(back) }
+        // `⌘⇧F` came from an account.
+        if let account { hub.show(account) }
     }
 
     /// The panel's ✕.
@@ -222,7 +226,7 @@ extension AppModel {
         if find.mode == .mail {
             guard !words.isEmpty else { return }
             find.blur()
-            findTyped = find.text
+            find.typedWords = find.text
             panelResults.search(words, in: gmail ? .gmail : .mac)
             return
         }
@@ -278,19 +282,24 @@ extension AppModel {
     private var findRow: String? {
         get {
             switch findPlace {
-            case .drafts: return draftList.indices.contains(draftsRow) ? draftList[draftsRow].draftId : nil
+            case .drafts:
+                guard draftList.indices.contains(draftsRow) else { return nil }
+                return hub.inAll ? rowKey(draftList[draftsRow].draftId) : draftList[draftsRow].draftId
             case .results: return results.selected?.text
             case .topic:
                 guard let g = groupView else { return nil }
                 let kids = groups.children(g.gid)
                 return kids.indices.contains(g.row) ? kids[g.row].id : nil
+            case .list: return cursorId
             default: return mail.selectedId
             }
         }
         set {
             guard let newValue else { return }
             switch findPlace {
+            case .drafts where hub.inAll: if let d = hub.all.drafts.first(where: { $0.model.rowKey($0.draft.draftId) == newValue }) { hub.all.putDraft(d) }
             case .drafts: if let i = draftList.firstIndex(where: { $0.draftId == newValue }) { draftsRow = i }
+            case .list where hub.inAll: hub.all.put(id: newValue)
             case .results: if let k = results.keys.first(where: { $0.text == newValue }) { results.select(k) }
             case .topic: if let g = groupView, let i = groups.children(g.gid).firstIndex(where: { $0.id == newValue }) { groupView?.row = i }
             default: mail.selectedId = newValue
@@ -302,6 +311,7 @@ extension AppModel {
 
     /// The words, the page or its rows changed: once per turn of the run loop.
     func queueFind() {
+        if hub.inAll, self !== hub.current { if placeIsAll { hub.current.queueFind() }; return }
         guard !findQueued else { return }
         findQueued = true
         DispatchQueue.main.async { [weak self] in
@@ -313,8 +323,8 @@ extension AppModel {
     private func updateFind() {
         // Only words that are new: what is found changes the page too, and must not start it again.
         let typed = find.isOpen && find.mode == .mail ? find.text : nil
-        if typed != findTyped {
-            findTyped = typed
+        if typed != find.typedWords {
+            find.typedWords = typed
             if let typed { panelResults.type(typed) }
         }
         guard let finder = find.finder else {
@@ -333,9 +343,9 @@ extension AppModel {
             if let vm = peekVM { vm.find.look(for: finder, in: findPage(vm), keep: false) }
             // A topic opened with a search: its first match has the keys.
             let topic = findIsInside ? groupView?.gid : nil
-            if topic != findTopic {
-                findTopic = topic
-                if topic != nil { find.list.whenReady { [weak self] in if let self, self.findTopic == topic, !self.find.list.has(self.findRow) { self.stepFind(1) } } }
+            if topic != find.topic {
+                find.topic = topic
+                if topic != nil { find.list.whenReady { [weak self] in if let self, self.find.topic == topic, !self.find.list.has(self.findRow) { self.stepFind(1) } } }
             }
         case .thread(let vm):
             // The list beside an email opened from it keeps its marks.
@@ -363,9 +373,16 @@ extension AppModel {
         let here = mail.index.flatMap { i in mail.account.map { [ListFind.Place(index: i, account: $0.id)] } } ?? []
         switch findPlace {
         case .drafts:
-            return (draftList.map { d in
-                ListFind.Row(id: d.draftId, texts: [d.subject, d.to.joined(separator: ", ")], opening: firstLine(of: d), body: mail.drafts?.body(d.draftId))
-            }, [])
+            if hub.inAll { return (hub.all.drafts.map { d in d.model.findRow(for: d.draft, id: d.model.rowKey(d.draft.draftId)) }, []) }
+            return (draftList.map { findRow(for: $0, id: $0.draftId) }, [])
+        case .list where hub.inAll:
+            let models = hub.all.models
+            return (hub.all.rows.map { r in
+                var row = r.model.findRow(for: r.row)
+                row.id = r.id
+                row.account = models.firstIndex { $0 === r.model } ?? 0
+                return row
+            }, models.map { m in m.mail.index.flatMap { i in m.accountId.map { ListFind.Place(index: i, account: $0) } } }.compactMap { $0 })
         case .results:
             let sections = results.sections
             var models: [AppModel] = []
@@ -382,6 +399,10 @@ extension AppModel {
         case .link: return (linkItems().map { findRow(for: $0.row) }, here)
         default: return (mail.visibleRows.map(findRow(for:)), here)
         }
+    }
+
+    private func findRow(for d: DraftRecord, id: String) -> ListFind.Row {
+        ListFind.Row(id: id, texts: [d.subject, d.to.joined(separator: ", ")], opening: firstLine(of: d), body: mail.drafts?.body(d.draftId))
     }
 
     private func findRow(for r: ThreadRow) -> ListFind.Row {

@@ -286,7 +286,7 @@ private struct SendQuestion: View {
             .background(Color(hex: 0x0C0D0A))
             .overlay(Rectangle().stroke(Theme.border, lineWidth: 1))
             HStack(spacing: 12) {
-                HStack(spacing: 8) { KeyCap("⌘↩"); Text(model.hub.several ? "send from \(model.accountTitle)" : "send").font(Theme.mono(14, .semibold)).lineLimit(1) }
+                HStack(spacing: 8) { KeyCap("⌘↩"); Text(model.hub.several ? "send from \(model.accountTitle)" : "send").font(Theme.mono(14, .semibold)).lineLimit(1) }.layoutPriority(1)
                     .foregroundStyle(Theme.background).padding(.horizontal, 14).padding(.vertical, 6).background(Theme.amber)
                 HStack(spacing: 8) { KeyCap("esc"); Text("back").font(Theme.mono(14)) }
                     .foregroundStyle(Theme.text).padding(.horizontal, 12).padding(.vertical, 5)
@@ -428,7 +428,7 @@ struct SendReview: View {
 
     private var buttons: some View {
             HStack(spacing: 12) {
-                HStack(spacing: 8) { KeyCap("⌘↩"); Text(model.hub.several ? "send from \(model.accountTitle)" : "send").font(Theme.mono(14, .semibold)).lineLimit(1) }
+                HStack(spacing: 8) { KeyCap("⌘↩"); Text(model.hub.several ? "send from \(model.accountTitle)" : "send").font(Theme.mono(14, .semibold)).lineLimit(1) }.layoutPriority(1)
                     .foregroundStyle(Theme.background).padding(.horizontal, 16).padding(.vertical, 7).background(Theme.amber)
                 HStack(spacing: 8) { KeyCap("e"); Text("edit the draft").font(Theme.mono(14)) }
                     .foregroundStyle(Theme.text).padding(.horizontal, 12).padding(.vertical, 6)
@@ -438,7 +438,7 @@ struct SendReview: View {
                     .overlay(Rectangle().stroke(Theme.border, lineWidth: 1))
                 Spacer()
                 SendKeyHint(tick: model.sendHint) { Text("⌘↩ sends").font(Theme.mono(13, .semibold)).foregroundStyle(Theme.amber) }
-                Text("sends after a 10 s hold ·").font(Theme.mono(13)).foregroundStyle(Theme.dimmer)
+                Text("10 s hold ·").font(Theme.mono(13)).foregroundStyle(Theme.dimmer).lineLimit(1)
                 KeyHint("u", label: "undo")
             }
             .padding(.horizontal, 24).padding(.vertical, 16)
@@ -615,14 +615,15 @@ struct SentStamp: View {
 
 /// `4:drafts` (screen Drafts): open drafts, and what this app sent in the last 7 days.
 struct DraftsView: View {
+    @EnvironmentObject private var all: AllAccounts
     @EnvironmentObject private var found: ListFind
     @EnvironmentObject private var model: AppModel
     @StateObject private var tail = ScrollTail()
     @EnvironmentObject private var mail: MailController
 
     var body: some View {
-        let drafts = model.draftList
-        let sent = model.sentList
+        let drafts = model.listedDrafts, cursor = model.draftCursor
+        let sent = model.listedSent
         VStack(spacing: 0) {
             HStack(spacing: 14) {
                 Text("DRAFTS").font(Theme.mono(15, .semibold)).foregroundStyle(Theme.amber)
@@ -639,17 +640,17 @@ struct DraftsView: View {
                         Text("no drafts · c new email · r reply on a topic").font(Theme.mono(13)).foregroundStyle(Theme.dimmer)
                             .padding(20).frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    let index = Dictionary(drafts.enumerated().map { ($1.draftId, $0) }, uniquingKeysWith: { a, _ in a })
-                    ForEach(model.draftSections) { section in
+                    ForEach(model.listedDraftSections) { section in
                         sectionHeader(section)
                         ForEach(section.groups) { group in
                             groupHeader(group, agent: section.agent)
                             ForEach(group.drafts) { d in
-                                let i = index[d.draftId] ?? 0
-                                DraftRow(draft: d, firstLine: model.firstLine(of: d), selected: i == model.draftsRow, inNewGroup: group.threadId == nil,
-                                         find: found.row(d.draftId, current: i == model.draftsRow))
-                                    .id("draft-\(i)")
-                                    .onTapGesture { model.draftsRow = i }
+                                let model = group.account.flatMap(model.hub.model) ?? model
+                                let id = group.account == nil ? d.draftId : model.rowKey(d.draftId)
+                                DraftRow(draft: d, firstLine: model.firstLine(of: d), selected: id == cursor, inNewGroup: group.threadId == nil,
+                                         find: found.row(id, current: id == cursor))
+                                    .id(id)
+                                    .onTapGesture { model.onDraft(d) {} }
                             }
                         }
                     }
@@ -663,7 +664,7 @@ struct DraftsView: View {
                         Text("nothing sent from this app yet").font(Theme.mono(13)).foregroundStyle(Theme.dimmer)
                             .padding(20).frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    ForEach(sent) { SentRow(record: $0) }
+                    ForEach(sent, id: \.record.id) { SentRow(record: $0.record, account: model.hub.inAll ? TerminalAccountName($0.model) : nil) }
                     VStack(alignment: .leading, spacing: 4) {
                         Text("drafts are files in \(AppModel.tildePath(mail.dataFolder.path))/accounts/<account>/drafts · agent sessions (MOSS or any other) write them with mossmail draft")
                         Text("only this app sends (⌘↩); sending removes the draft and logs draft.sent so every session knows")
@@ -673,13 +674,13 @@ struct DraftsView: View {
                     ScrollTailSpacer(tail: tail)
                 }
             }
-            .onChange(of: model.draftsRow) { _, i in
-                withAnimation(.linear(duration: 0.08)) { proxy.scrollTo("draft-\(i)") }
+            .onChange(of: cursor) { _, id in
+                if let id { withAnimation(.linear(duration: 0.08)) { proxy.scrollTo(id) } }
             }
-            .vimScroll(tail, proxy: proxy, command: model.scrollCommand) { drafts.isEmpty ? nil : "draft-\(model.draftsRow)" }
+            .vimScroll(tail, proxy: proxy, command: model.scrollCommand) { model.draftCursor }
             }
         }
-        .onAppear { model.reloadDrafts() }
+        .onAppear { model.hub.shown.forEach { $0.reloadDrafts() } }
     }
 
     /// `AGENT DRAFTS · 2` / `YOUR DRAFTS · 4`.
@@ -702,7 +703,8 @@ struct DraftsView: View {
         HStack(spacing: 8) {
             Text(g.threadId == nil ? "✎" : "◆").font(Theme.mono(12)).foregroundStyle(agent ? Theme.ai : Theme.amber)
             Text(g.title).font(Theme.mono(13, .semibold)).foregroundStyle(Theme.bright).lineLimit(1)
-            Text("· \(g.drafts.count) draft\(g.drafts.count == 1 ? "" : "s")").font(Theme.mono(12)).foregroundStyle(Theme.dimmer)
+            Text("· \(g.drafts.count) draft\(g.drafts.count == 1 ? "" : "s")").font(Theme.mono(12)).foregroundStyle(Theme.dimmer).fixedSize()
+            if let m = g.account.flatMap(model.hub.model) { TerminalAccountName(m).font(Theme.mono(12, .semibold)).fixedSize() }
             Spacer()
         }
         .padding(.leading, 20 + ListColumns.mark).padding(.trailing, 20).padding(.top, 10).padding(.bottom, 2)
@@ -745,6 +747,7 @@ struct DraftRow: View {
                 Text(marks[1]).font(Theme.mono(13.5, .semibold)).foregroundStyle(Theme.bright).lineLimit(1)
                 Text(recipients).font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer).lineLimit(1)
             }
+            .padding(.trailing, 12)
             .frame(width: ListColumns.from, alignment: .leading)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
@@ -790,6 +793,7 @@ struct DraftRow: View {
 
 struct SentRow: View {
     let record: SentRecord
+    var account: TerminalAccountName?
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -798,6 +802,7 @@ struct SentRow: View {
             VStack(alignment: .leading, spacing: 6) {
                 let to = record.to.flatMap { EmailAddress.parseList($0) }
                 Text(to.first?.display ?? "—").foregroundStyle(Theme.bright).lineLimit(1)
+                if let account { account.font(Theme.mono(12.5, .semibold)) }
                 Text(to.first?.email ?? "").font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer).lineLimit(1)
             }
             .frame(width: ListColumns.from, alignment: .leading)

@@ -35,6 +35,8 @@ final class MailPalette: ObservableObject {
         var keywords = ""
         var row: ThreadRow?
         var status: TrackStatus?
+        /// All Accounts: whose topic it is.
+        var account: AppModel?
         var checked = false
         let run: @MainActor () -> Void
     }
@@ -54,7 +56,7 @@ final class MailPalette: ObservableObject {
     @Published private(set) var context: String?
 
     private var all: [Command] = []
-    private var topics: [ThreadRow] = []
+    private var topics: [ListRow] = []
     private weak var model: AppModel?
 
     var flat: [Command] { groups.flatMap(\.items) }
@@ -65,7 +67,7 @@ final class MailPalette: ObservableObject {
         context = nil
         all = commands(model)
         var seen = Set<String>()
-        topics = (model.mail.visibleRows + model.tracking.trackedRows).filter { seen.insert($0.id).inserted }
+        topics = (model.listed + model.hub.shown.flatMap { m in m.tracking.trackedRows.map { ListRow(m, $0, all: model.hub.inAll) } }).filter { seen.insert($0.id).inserted }
         if query.isEmpty { refilter() } else { query = "" }
         selected = 0
     }
@@ -162,14 +164,18 @@ final class MailPalette: ObservableObject {
 
     private func topicMatches(_ q: String) -> [Command] {
         guard let model else { return [] }
-        var scored: [(ThreadRow, Int)] = []
+        var scored: [(ListRow, Int)] = []
         for r in topics {
-            if let s = Self.score(r.subject, q) ?? Self.score(r.lastFrom, q).map({ $0 + 1 }) { scored.append((r, s)) }
+            if let s = Self.score(r.row.subject, q) ?? Self.score(r.row.lastFrom, q).map({ $0 + 1 }) { scored.append((r, s)) }
             if scored.count > 400 { break }
         }
-        return scored.sorted { $0.1 == $1.1 ? $0.0.lastDate > $1.0.lastDate : $0.1 < $1.1 }.prefix(6).map { r, _ in
-            Command(id: "topic:" + r.id, title: r.subject.isEmpty ? "(no subject)" : r.subject, icon: "envelope", section: .topics,
-                    row: r, status: model.tracking.state(r.id)?.status) { [weak model] in model?.openThread(r.id) }
+        return scored.sorted { $0.1 == $1.1 ? $0.0.row.lastDate > $1.0.row.lastDate : $0.1 < $1.1 }.prefix(6).map { l, _ in
+            let r = l.row, owner = l.model
+            return Command(id: "topic:" + l.id, title: r.subject.isEmpty ? "(no subject)" : r.subject, icon: "envelope", section: .topics,
+                    row: r, status: owner.tracking.state(r.id)?.status, account: model.hub.inAll ? owner : nil) { [weak owner] in
+                guard let owner else { return }
+                owner.hub.bringHere(owner) { owner.openThread(r.id) }
+            }
         }
     }
 
@@ -202,8 +208,8 @@ final class MailPalette: ObservableObject {
                 context = m.subject(id)
                 messageActions(m, id: id, inThread: true, key: key)
             case .tab(let n) where AppModel.mailbox(forTab: n) != nil && m.link == nil && m.groupView == nil:
-                if !m.mail.marked.isEmpty {
-                    context = "\(m.mail.marked.count) selected"
+                if m.markedCount > 0 {
+                    context = "\(m.markedCount) selected"
                     key("Archive the selected", "archivebox", "e", .actions, "done")
                     key("Summarize the selected", "sparkle", "S", .actions, "agent summary ai")
                     key("Link the selected into one topic", "link", "l", .actions, "group merge")
@@ -249,9 +255,9 @@ final class MailPalette: ObservableObject {
                 key("Undo", "arrow.uturn.backward", "u", .mail, "back revert")
                 if m.hub.several {
                     act("global", "Search all accounts", "globe", key: "⌘⇧F", .mail, "global find every account") { [weak m] in m?.hub.openGlobalSearch() }
-                                    }
+                }
                 act("fetch", "Fetch mail now", "arrow.clockwise", key: "⌘R", .mail, "refresh sync update") { [weak m] in
-                    m?.mail.retryNow(); m?.mail.notice = "fetching now"
+                    m?.fetchNow()
                 }
                 let current: Int? = { if case .tab(let n) = m.screen { return n } else { return nil } }()
                 for (i, t) in MailTabs.titles.enumerated() where i + 1 != current {
@@ -261,7 +267,10 @@ final class MailPalette: ObservableObject {
             }
         }
         if m.hub.several {
-            for (i, a) in m.hub.models.enumerated() where a !== m {
+            if m.hub.all.isPossible, !m.hub.inAll {
+                act("account:all", "Go to All Accounts", "person.2.crop.square.stack", key: "⌘0", .go, "switch every one list mixed") { [weak m] in m?.hub.showAll() }
+            }
+            for (i, a) in m.hub.models.enumerated() where m.hub.inAll || a !== m {
                 act("account:\(i)", "Go to the account \(a.accountTitle)", "person.crop.circle", key: i < 9 ? "⌘\(i + 1)" : nil, .go, "switch \(a.mail.account?.email ?? "")") { [weak m, weak a] in
                     if let m, let a { m.hub.show(a) }
                 }
@@ -422,6 +431,11 @@ struct MailPaletteView: View {
                     Image(systemName: "checkmark").font(MS.font(11, .bold)).foregroundStyle(on ? .white : MS.accent)
                 }
                 Spacer(minLength: 8)
+                if let a = c.account {
+                    let color = a.hub.color(of: a)
+                    AccountTile(letter: a.accountLetter, color: color, size: 16)
+                    Text(a.accountTitle).font(MS.font(12, .semibold)).foregroundStyle(on ? .white : color.text).lineLimit(1).fixedSize()
+                }
                 if let s = c.status { StatusChip(status: s) }
                 if let k = c.key {
                     Text(k).font(MS.font(12)).foregroundStyle(on ? Color.white.opacity(0.8) : MS.faint)

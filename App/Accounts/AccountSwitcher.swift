@@ -16,17 +16,27 @@ extension AccountHub {
     }
 
     /// Tracked emails in the accounts that aren't on screen.
-    var waitingElsewhere: Int { models.reduce(0) { $0 + ($1 === current ? 0 : $1.attention) } }
+    var waitingElsewhere: Int { inAll ? 0 : models.reduce(0) { $0 + ($1 === current ? 0 : $1.attention) } }
 
-    enum SwitcherRow: Equatable { case account(Int), search, settings, add }
+    enum SwitcherRow: Equatable { case all, account(Int), search, settings, add }
+
+    /// The row the menu opens on: what is on screen.
+    var switcherStart: Int {
+        let at = inAll ? .all : SwitcherRow.account(models.firstIndex { $0 === current } ?? 0)
+        return switcherRows.firstIndex(of: at) ?? 0
+    }
+
+    var allTitle: String { "All Accounts" }
+    var allLine: String { "The mail of \(all.models.count) accounts in one list" }
 
     var switcherRows: [SwitcherRow] {
-        models.indices.map { .account($0) } + (several ? [.search] : []) + [.settings] + (offersAdd ? [.add] : [])
+        (all.isPossible ? [.all] : []) + models.indices.map { .account($0) } + (several ? [.search] : []) + [.settings] + (offersAdd ? [.add] : [])
     }
 
     func pick(_ row: SwitcherRow) {
         switcher = nil
         switch row {
+        case .all: showAll()
         case .account(let i): if models.indices.contains(i) { show(models[i]) }
         case .search: openGlobalSearch()
         case .settings: current.openSettings(); (look.isMail ? MailSettingsWindow.shown ?? current : current).settingsTab = .accounts
@@ -45,6 +55,7 @@ extension AccountHub {
         case 126: switcher = max(0, at - 1)
         default:
             if chars == "j" { switcher = min(rows.count - 1, at + 1) } else if chars == "k" { switcher = max(0, at - 1) }
+            else if chars == "0", rows.contains(.all) { pick(.all) }
             else if let n = Int(chars), models.indices.contains(n - 1) { pick(.account(n - 1)) }
         }
         return true
@@ -79,10 +90,11 @@ struct MailAccountSwitcher: View {
 
     var body: some View {
         if hub.showsSwitcher {
-            Button { hub.switcher = hub.switcher == nil ? hub.models.firstIndex { $0 === model } ?? 0 : nil } label: {
+            Button { hub.switcher = hub.switcher == nil ? hub.switcherStart : nil } label: {
                 HStack(spacing: 7) {
-                    AccountTile(letter: model.accountLetter, color: hub.color(of: model))
-                    Text(model.accountTitle).font(MS.font(13, .semibold)).foregroundStyle(MS.ink).lineLimit(1).frame(maxWidth: 150).fixedSize()
+                    if hub.inAll { AccountStack(colors: hub.all.models.map(hub.color), ground: MS.titleBg) }
+                    else { AccountTile(letter: model.accountLetter, color: hub.color(of: model)) }
+                    Text(hub.inAll ? hub.allTitle : model.accountTitle).font(MS.font(13, .semibold)).foregroundStyle(MS.ink).lineLimit(1).frame(maxWidth: 150).fixedSize()
                     Image(systemName: "chevron.down").font(MS.font(9, .bold)).foregroundStyle(MS.muted)
                     if hub.waitingElsewhere > 0 { AccountCount(n: hub.waitingElsewhere) }
                 }
@@ -91,8 +103,8 @@ struct MailAccountSwitcher: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain).onHover { hover = $0 }
-            .help(hub.several ? "Your accounts (⌘1 … ⌘\(min(9, hub.models.count)))" : "Add another account")
-            .accessibilityLabel("Account: \(model.accountTitle)")
+            .help(hub.several ? "Your accounts (\(hub.all.isPossible ? "⌘0" : "⌘1") … ⌘\(min(9, hub.models.count)))" : "Add another account")
+            .accessibilityLabel("Account: \(hub.inAll ? hub.allTitle : model.accountTitle)")
             .background(GeometryReader { g in Color.clear.preference(key: SwitcherPlace.self, value: g.frame(in: .named("mailWindow")).minX) })
         }
     }
@@ -136,6 +148,7 @@ struct MailAccountMenu: View {
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.offset) { i, r in
                 switch r {
+                case .all: allAccounts(at: i); MailMenuSeparator()
                 case .account(let n): if hub.models.indices.contains(n) { account(hub.models[n], n, at: i) }
                 case .search: MailMenuSeparator(); action("Search All Accounts", icon: "globe", key: "⌘⇧F", at: i, r)
                 case .settings: if !hub.several { MailMenuSeparator() }; action("Account Settings…", icon: "gearshape", at: i, r)
@@ -143,12 +156,28 @@ struct MailAccountMenu: View {
                 }
             }
         }
-        .padding(6).frame(width: 328).background(MS.popBg)
+        .padding(6).frame(width: 346).background(MS.popBg)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)).msFloating(radius: 12)
     }
 
     private func back(_ i: Int) -> some View {
         RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hub.switcher == i ? MS.selBg : .clear)
+    }
+
+    private func allAccounts(at i: Int) -> some View {
+        HStack(spacing: 10) {
+            AccountStack(colors: hub.all.models.map(hub.color), size: 30, ground: hub.switcher == i ? MS.selBg : MS.popBg)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(hub.allTitle).font(MS.font(13, .semibold)).lineLimit(1)
+                Text(hub.allLine).font(MS.small).foregroundStyle(MS.muted).lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            Kbd("⌘0")
+            Image(systemName: "checkmark").font(MS.font(11, .bold)).foregroundStyle(MS.accent).opacity(hub.inAll ? 1 : 0).frame(width: 14)
+        }
+        .padding(.horizontal, 8).frame(height: 46).background(back(i)).contentShape(Rectangle())
+        .onHover { if $0 { hub.switcher = i } }
+        .onTapGesture { hub.pick(.all) }
     }
 
     private func account(_ m: AppModel, _ n: Int, at i: Int) -> some View {
@@ -168,7 +197,7 @@ struct MailAccountMenu: View {
                 if m.attention > 0 { AccountCount(n: m.attention) }
                 if n < 9 { Kbd("⌘\(n + 1)") }
             }
-            Image(systemName: "checkmark").font(MS.font(11, .bold)).foregroundStyle(MS.accent).opacity(m === hub.current ? 1 : 0).frame(width: 14)
+            Image(systemName: "checkmark").font(MS.font(11, .bold)).foregroundStyle(MS.accent).opacity(m === hub.current && !hub.inAll ? 1 : 0).frame(width: 14)
         }
         .padding(.horizontal, 8).frame(height: 46).background(back(i)).contentShape(Rectangle())
         .onHover { if $0 { hub.switcher = i } }
@@ -197,12 +226,13 @@ struct TerminalAccountSwitcher: View {
     var body: some View {
         if hub.showsSwitcher {
             HStack(spacing: 6) {
-                Text(model.accountTitle).font(Theme.mono(13, .semibold)).foregroundStyle(hub.color(of: model).terminal).lineLimit(1)
+                Text(hub.inAll ? hub.allTitle : model.accountTitle).font(Theme.mono(13, .semibold))
+                    .foregroundStyle(hub.inAll ? Theme.bright : hub.color(of: model).terminal).lineLimit(1)
                 if hub.waitingElsewhere > 0 { Text("+\(hub.waitingElsewhere)").font(Theme.mono(13)).foregroundStyle(Theme.orange) }
                 Text("▾").font(Theme.mono(12)).foregroundStyle(Theme.dimmer)
             }
             .fixedSize().padding(.trailing, 8).contentShape(Rectangle())
-            .onTapGesture { hub.switcher = hub.models.firstIndex { $0 === model } ?? 0 }
+            .onTapGesture { hub.switcher = hub.switcherStart }
         }
     }
 }
@@ -239,11 +269,18 @@ struct TerminalAccountMenu: View {
 
     @ViewBuilder private func row(_ r: AccountHub.SwitcherRow) -> some View {
         switch r {
+        case .all:
+            HStack(spacing: 10) {
+                Text(hub.inAll ? "›" : " ").foregroundStyle(Theme.amber)
+                Text("⌘0").foregroundStyle(Theme.dimmer)
+                Text(hub.allTitle).font(Theme.mono(13, .semibold)).foregroundStyle(Theme.bright)
+                Text(hub.allLine.lowercasedFirst).foregroundStyle(Theme.dim).lineLimit(1)
+            }
         case .account(let n):
             if hub.models.indices.contains(n) {
                 let m = hub.models[n], line = m.accountLine
                 HStack(spacing: 10) {
-                    Text(m === hub.current ? "›" : " ").foregroundStyle(Theme.amber)
+                    Text(m === hub.current && !hub.inAll ? "›" : " ").foregroundStyle(Theme.amber)
                     Text(n < 9 ? "⌘\(n + 1)" : "  ").foregroundStyle(Theme.dimmer)
                     Text(m.accountTitle).font(Theme.mono(13, .semibold)).foregroundStyle(hub.color(of: m).terminal).lineLimit(1)
                     Text(line.text.lowercased()).foregroundStyle(line.bad ? Theme.red : Theme.dim).lineLimit(1)

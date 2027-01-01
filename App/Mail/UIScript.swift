@@ -191,8 +191,19 @@ enum UIScript {
         let hub = AccountHub.shared!
         guard hub.several || hub.update.covers || !hub.update.notes.isEmpty else { return "" }
         let all = hub.models.map { m in (m === hub.current ? "*" : "") + (m.mail.account?.title ?? "new") + (m.attention > 0 ? " \(m.attention)" : "") }
-        return "accounts \(all.joined(separator: ", ")) · update \(hub.update.page)"
+        return "\(hub.inAll ? "ALL \(everyone(hub)) · " : "")accounts \(all.joined(separator: ", ")) · update \(hub.update.page)"
             + (hub.update.notes.isEmpty ? "" : " · notes \(hub.update.notes.map(\.number))") + " · "
+    }
+
+    /// All Accounts: where the cursor is, and an account that isn't where the owner is (never right).
+    private static func everyone(_ hub: AccountHub) -> String {
+        let rows = hub.all.rows, i = rows.firstIndex { $0.id == hub.all.cursor.id }
+        var s = "\(rows.count) rows, at \(i.map { "\($0) “\(rows[$0].row.subject)” \(rows[$0].model.accountTitle)" } ?? "nothing (\(hub.all.cursor.id ?? "nil"))")"
+        if let r = i.map({ rows[$0] }), r.model !== hub.current || r.model.mail.selectedId != r.row.id { s += " OWNER DIFFERS" }
+        if let p = hub.all.pending { s += " pending \(p.accountTitle)" }
+        let odd = hub.all.models.filter { $0 !== hub.current && ($0.screen != .tab(hub.current.currentTab) || $0.threadVM != nil || $0.compose != nil || $0.groupView != nil) }
+        if !odd.isEmpty { s += " ODD " + odd.map { "\($0.accountTitle) \($0.screen)" }.joined(separator: ", ") }
+        return s + " marked \(hub.all.marked)"
     }
 
     private static func run(_ step: String, _ model: AppModel) async {
@@ -609,7 +620,7 @@ enum UIScript {
         s.append("list=\(m.look.showList) look=\(m.look.look.map { "\($0)" } ?? "nil") appearance=\(m.look.appearance)")
         s.append("rows=\(m.mail.visibleRows.count)")
         if let r = window?.firstResponder { s.append("fr=\(type(of: r))") }
-        if let n = m.mail.notice { s.append("notice='\(n)'") }
+        if let n = m.shownNotice { s.append("notice='\(n)'") }
         if let e = m.lastError { s.append("error='\(e)'") }
         return s.joined(separator: " · ")
     }

@@ -1981,7 +1981,7 @@ the first launch with looks asks which one to use. The design has 48 screens, li
   column like code; pictures shrink to the column, keeping their shape. Notices sit above the bottom bars
   (selection bar, Send row, Sessions message field).
 - **Inbox is always by time.** Grouping by status is only on 2:tracked, as a "By time / By status" switch;
-  3:waiting is grouped by status.
+  3:waiting is grouped by status. The keys follow the groups: `j` goes to the row below, whatever its time.
 - **Thread**: an action row (Archive, Track, Status, Defer, Ask agent, ⋯), the info card (status, ✦ summary with
   Refresh on its "by" line, agent), messages as cards; the open message has Reply · Reply all · Forward under its
   time, which stays at the far right like every other message's time.
@@ -2389,20 +2389,21 @@ Format 1 is the library before there were steps (1.0.0 to 1.0.2).
 
 ## 46. Several accounts (user decision, 2026-12-30)
 
-Any number of Gmail and Google Workspace accounts in one library. **One is on screen at a time**: lists, search,
-sessions and drafts are about that one. The others go on in the background: they fetch, their agents work, and each is
-as it was left when you come back. Not part of this: one inbox for all accounts, other mail services.
+Any number of Gmail and Google Workspace accounts in one library. On screen is **one of them, or all of them together**
+(All Accounts, §48). With one: lists, search, sessions and drafts are about that one. The others go on in the background: they
+fetch, their agents work, and each is as it was left when you come back. Not part of this: other mail services.
 
 - **Name and description.** Every account has both, also a single one: the name for you (Work, Personal), the description
   for you and for agents ("Doctor, bank and family. No shopping."). They are asked right after the sign-in. A colour
   of six comes with it; it never stands alone, the name is always beside it.
 - **Switcher**, at the left of the tabs: the account, and how many tracked topics in the *other* accounts need you
-  (new response, reply owed). Its list has the accounts with their counts, Search All Accounts, Account Settings…,
+  (new response, reply owed). Its list has All Accounts first, then the accounts with their counts, Search All Accounts, Account Settings…,
   Add Account…. With one account it offers only Add Account; Settings → Accounts → "Show in switcher" hides that row,
   and with one account the whole switcher.
-- **Keys**: ⌘1 … ⌘9 (also while a picture is open), ⌘⇧[ and ⌘⇧] around. In a picture ⌘0 switches between fitted and real
-  size, since ⌘1 is an account. The order is set in Settings by dragging (`J` `K`). The app opens with the account used
-  last.
+- **Keys**: ⌘0 all accounts, ⌘1 … ⌘9 one (also while a picture is open), ⌘⇧[ and ⌘⇧] around, with All Accounts before the
+  first. In a picture ⌘0 switches between fitted and real size. The order is set in Settings by dragging (`J` `K`). The app opens with the account used
+  last, or with All Accounts if it was left there. In the Terminal look's title bar, what doesn't fit beside the name and the
+  tabs is left out in whole parts: first the account's address, then the folder, then the fetch.
 - **Adding**: the setup without the steps that are once per Mac. It can be finished later; the account shows "Setup
   isn't finished", worked out from what is there. A new account goes to the end.
 - **Google client**: a personal Gmail's file works only for that account, so it moves into the account's `auth/` after the
@@ -2423,10 +2424,7 @@ as it was left when you come back. Not part of this: one inbox for all accounts,
   other account is closed and kept.
 - **The seconds after Send** survive a switch: "Sending from Work" stays, `u` takes it back from any account, and the draft
   opens in its own. Every other undo belongs to the account on screen.
-- **Global search, ⌘⇧F**: ↩ searches this Mac, ⇧↩ Gmail, in every account. Results come per account, the one on screen
-  first; five each, then "Show N more"; `v` shows one account. Opening one goes to its account, esc comes back to the
-  search. It takes the place of the Search tab in every account until it is closed with ✕ or `X`, never with esc. While
-  it is open, ⇧↩ in any account searches all. With one account ⌘⇧F is the search page. It isn't kept after a restart.
+- **Searching all accounts, ⌘⇧F**: the search of All Accounts (§48). With one account ⌘⇧F is the search page.
 - **Notifications** start with the account's name ("Work: New reply · Priya Raman") and open the topic in its account. **The menu bar
   icon** counts all accounts; its list has a heading per account and leaves out those that don't need you.
 - **When Google ends a sign-in**, a line under the title bar says so with Sign In Again; stored mail stays readable, and
@@ -2436,7 +2434,7 @@ as it was left when you come back. Not part of this: one inbox for all accounts,
   one; else it fails and lists them. The Gmail skill starts with the account that fits best and goes on to others only
   when it found nothing. Agents on this Mac can read the stored mail of every account; the setup says so.
 - **In the code**: `AccountHub` has one `AppModel` with its `MailController` per account; the root view belongs to the
-  one on screen (`.id`), so nothing of two accounts is drawn or mixed. Panels about another account lie over it with
+  one on screen (`.id`), so nothing of two accounts is drawn or mixed (All Accounts: §48). Panels about another account lie over it with
   that account's model (`hub.asking`). Files: `App/Accounts/`. A made-up library with two accounts:
   `demo-mailbox <folder> --two [--asks]`.
 
@@ -2493,3 +2491,37 @@ back; the words stay. This replaces §27, the search of §23.1 and the global se
 - **Switching an email between text and web page** keeps the person at the match, or, without a search, goes back to the top of that
   email when they were further down (the shorter text has nothing at the old place, and the page stayed empty).
 - **Testing**: `demo-mailbox <folder> --long` adds a topic of nine long emails with tables, code and quoted history (`counter`).
+
+## 48. All Accounts (user decisions, 2026-12-31)
+
+The mail of every account in one list, newest first. It is a page of its own, before the first account in the switcher, on
+`⌘0`; the single accounts stay as they are. It is there with two accounts or more. With one, `⌘0` says "You have only one account.
+All Accounts is there once you add a second one."
+
+- **All tabs are mixed**: Inbox, Tracked, Waiting, Drafts, Sent, All mail, Sessions and Finished, with the counts of all accounts
+  together. Every account is in it, there is no switch to leave one out; one whose setup isn't finished is not.
+- **Whose mail it is** stands at the right end of a row's third line, tile and name in the account's colour, and under the title of
+  the open email with the address. Terminal look: the name in front of the number of messages.
+- **Everything works as in one account.** A reply goes out from the account the email came to. Closing an email, a draft or a
+  search result comes back to the same place in the mixed list. Marked rows may be of several accounts: archive, track and
+  summarize do each in its own account, and `u` brings all of them back at once.
+- **Linking stays inside one account**: `l` lists and searches only that account's topics; marks of several accounts link
+  nothing, and the message says why.
+- **A new email** goes out from the first account (`⌘1`), and From changes that without leaving All Accounts.
+- **Searching** (`⌘⇧F` from anywhere, or All mail here): results per account in the usual order, five each, then "Show N
+  more"; `v` or a click shows one account; `↩` this Mac, `⇧↩` Gmail. Opening one stays here. `esc` goes back to where `⌘⇧F` was
+  pressed. The results stay in this page's Search tab, never in the one of an account.
+- **Sessions**: those of every account. One started here belongs to no account: it looks first in the account whose
+  description fits best, then in the others. Its record has the account id `all`; the first account keeps it.
+- **Signed out by Google**: a line with the account's name and Sign In Again; its mail stays in the list. `esc` hides it. The fetch
+  status names the account that needs a look; when all are in the same state it has no name.
+- **Left and found again**: the app starts here when it was left here. `⌘1` … `⌘9` go to one account as it was left there. A
+  notification opens here when this page is on screen.
+- **The same email in two accounts is two rows** (decision: not looked for).
+- **In the code** (`App/Accounts/All*.swift`): there is no model of all accounts. Each account keeps its `AppModel`, all on the same
+  tab, and one of them is the *owner*: the account of the row under the cursor, or of what is open. It is `hub.current`, so
+  everything about one email works unchanged. `AllAccounts` merges the lists (`rows`), holds the shared cursor, marks and search,
+  and hands the ownership over. While `j` is held the cursor runs ahead and the owner follows when the email is there or at
+  the next other key (`settle`). An account has two places, alone and here (`changePlace`), so neither disturbs the other.
+  Rows are named `account/thread`. Views read `model.listed`, `model.shownNotice`, `model.tabCount`, which are this account's own or
+  everybody's. Speed: `demo-mailbox --two --many` makes 3,000 threads; holding `j` costs about the same as in one account.

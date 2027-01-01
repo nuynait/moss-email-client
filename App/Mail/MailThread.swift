@@ -257,7 +257,7 @@ struct MailThreadActions: View {
         .background(MS.bg)
     }
 
-    private var showsBack: Bool { !look.showList || model.cameFromGlobal(vm.threadId) || AppModel.mailbox(forTab: vm.returnTab) == nil }
+    private var showsBack: Bool { !look.showList || AppModel.mailbox(forTab: vm.returnTab) == nil }
 
     private func refreshSoon() {
         Task {
@@ -313,7 +313,7 @@ struct MailThreadActions: View {
             model.startLink(id)
         }
         MTMenuItem(title: "Make a Gmail Filter for This Sender…", icon: "line.3.horizontal.decrease.circle", key: "⇧E") { close(); model.filterSender() }
-        MTMenuItem(title: "Undo", icon: "arrow.uturn.backward", key: "u") { close(); mail.undo() }
+        MTMenuItem(title: "Undo", icon: "arrow.uturn.backward", key: "u") { close(); model.undoLast() }
         if let session {
             MTMenuDivider()
             MTMenuItem(title: vm.showPane ? "Close Agent Session" : "Open Agent Session", icon: "sparkles", key: "⌘J") {
@@ -364,6 +364,7 @@ struct MailThreadHeader: View {
                 .lineSpacing(2).mailSelectable()
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
+                AccountOfPage()
                 if mail.pendingIds.contains(vm.threadId) {
                     Chip(text: "Waiting for Gmail", fg: MS.muted, icon: "arrow.triangle.2.circlepath")
                 }

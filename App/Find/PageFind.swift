@@ -23,11 +23,16 @@ final class PageFind: ObservableObject {
     @Published fileprivate(set) var focused = false
     /// The draft's text had the cursor when the box took it; `esc` gives it back.
     var wasWriting = false
+    /// The words the results on screen are for.
+    var typedWords: String?
+    /// The linked topic a search went into.
+    var topic: String?
 
     let list = ListFind()
 
     /// Where the person was before "All mail"; Tab and `esc` go back there.
     struct Back {
+        weak var model: AppModel?
         let screen: AppModel.Screen
         let thread: ThreadViewModel?
         let compose: ComposeModel?
@@ -170,7 +175,8 @@ struct FindField: NSViewRepresentable {
 
     private func update(_ f: FindTextField) {
         f.find = find
-        find.field = f
+        // SwiftUI may make one more of these and drop it: the one in the window counts.
+        if f.window != nil || find.field == nil { find.field = f }
         f.font = font
         f.textColor = color
         f.cursor = cursor
@@ -196,7 +202,9 @@ final class FindTextField: NSTextField {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard window != nil, find?.wantsFocus == true else { return }
+        guard window != nil, let find else { return }
+        find.field = self
+        guard find.wantsFocus else { return }
         // After this layout: the window has the field then.
         DispatchQueue.main.async { [weak self] in
             guard let self, let find = self.find, find.wantsFocus else { return }
@@ -237,7 +245,7 @@ final class FindTextField: NSTextField {
 @MainActor
 final class ListFind: ObservableObject {
     struct Row: Sendable {
-        let id: String
+        var id: String
         /// What the row shows.
         let texts: [String]
         /// The one of them that begins the newest email, so a match in it isn't said twice.

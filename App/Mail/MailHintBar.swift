@@ -117,8 +117,8 @@ enum MailHints {
             moments.append(.moment("u", "Undo send · \(max(1, Int(hold.remaining.rounded(.up)))) s"))
         }
         if let u = state.undo, isTab || isThread { moments.append(.moment("u", u.label)) }
-        let stalled = (isTab || isThread) && mail.showsBanner
-        if stalled { moments += [.moment("⌘R", mail.signInEnded ? "Sign in again" : "Retry now"), .moment("esc", "Hide the banner")] }
+        let stalled = isTab || isThread ? m.banners.first : nil
+        if let stalled { moments += [.moment("⌘R", stalled.mail.signInEnded ? "Sign in again" : "Retry now"), .moment("esc", "Hide the banner")] }
         if searchRunning { moments.append(.moment(".", "Stop")) }
 
         // Two-key shortcuts and holding ⌘.
@@ -129,7 +129,7 @@ enum MailHints {
         }
 
         var set = screenSet(m, thread: t, inText: inText)
-        if stalled { set.hints.removeAll { $0.keys == ["esc"] } }
+        if stalled != nil { set.hints.removeAll { $0.keys == ["esc"] } }
         set.hints = moments + set.hints
         if inText, set.right == .both { set.right = .cmd }
         return set
@@ -216,12 +216,12 @@ enum MailHints {
                 return MailHintSet(hints: [H("j k", "Move"), H("↩", "Open"), H("e", "Archive"), H("L", "Track"), H("t", "Status"),
                                            H("d", "Defer"), H("l", "Edit links"), H("⇧S", "Rewrite title"), .esc("Back")])
             }
-            if !mail.marked.isEmpty, AppModel.mailbox(forTab: n) != nil {
-                return MailHintSet(chip: "\(mail.marked.count) selected",
+            if m.markedCount > 0, AppModel.mailbox(forTab: n) != nil {
+                return MailHintSet(chip: "\(m.markedCount) selected",
                                    hints: [H("e", "Archive all"), H("⇧S", "Summarize each"), H("l", "Link into one topic"),
                                            H("x", "Select · unselect"), H("j k", "Move"), .esc("Clear")])
             }
-            if mail.rows.isEmpty {
+            if m.hub.shown.allSatisfy(\.mail.rows.isEmpty) {
                 return MailHintSet(hints: [H("c", "New email"), H("/", "Search"), H("⌘R", "Fetch now"), H("1–9", "Tabs")])
             }
             var hints: [MailHint]
@@ -232,12 +232,16 @@ enum MailHints {
                 hints = [H("j k", "Move"), H("↩", "Open"), H("e", "Archive"), H("r", "Reply"), H("c", "New email"), H("x", "Select"),
                          H("/", "Search"), H("L", "Track"), H("t", "Status"), H("d", "Defer"), H("⇧S", "Summarize")]
             }
-            if m.hub.several { hints += [H("⌘⇧F", "Search all accounts"), H("⌘1–\(min(9, m.hub.models.count))", "Account")] }
-            if n == 6, mail.filters.set.gmailQuery != nil {
+            if m.hub.inAll { hints.append(H("⌘1–\(min(9, m.hub.models.count))", "One account")) }
+            else if m.hub.several {
+                hints += (m.hub.all.isPossible ? [H("⌘0", "All accounts")] : [])
+                    + [H("⌘1–\(min(9, m.hub.models.count))", "Account"), H("⌘⇧F", "Search all accounts")]
+            }
+            if n == 6, m.hasFilteredMail {
                 if let id = mail.selectedId, mail.filteredRow(id) != nil {
                     hints = [H("j k", "Move"), H("↩", "Download"), H("L", "Download and track"), H("E", "Gmail filter for the sender")]
                 }
-                hints.insert(H("f", mail.filtered.on ? "Hide filtered-out mail" : "Show filtered-out mail"), at: 2)
+                hints.insert(H("f", m.showsFilteredMail ? "Hide filtered-out mail" : "Show filtered-out mail"), at: 2)
             }
             return MailHintSet(hints: hints)
         case .settings:
@@ -554,7 +558,7 @@ struct MailHintBar: View {
                 MailHintThreadReader(vm: vm, find: model.find)
             } else if case .tab(8) = model.screen {
                 MailHintSearchReader(find: model.find, results: model.results)
-            } else if case .tab(6) = model.screen, model.mail.filtered.on {
+            } else if case .tab(6) = model.screen, model.showsFilteredMail {
                 MailHintFilteredReader(selection: model.mail.selection)
             } else if model.link != nil {
                 MailHintLinkReader(find: model.find, results: model.linkResults)
@@ -570,6 +574,7 @@ struct MailHintBar: View {
 }
 
 private struct MailHintThreadReader: View {
+    @EnvironmentObject private var all: AllAccounts
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var state = MailHintState.shared
     @ObservedObject var vm: ThreadViewModel
@@ -606,6 +611,8 @@ private struct MailHintLinkReader: View {
 
 /// The hints of a list, a topic or a draft; a search on the page changes them.
 private struct MailHintFindReader: View {
+    /// Marks and banners of the other accounts in All Accounts.
+    @EnvironmentObject private var all: AllAccounts
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var state = MailHintState.shared
     @ObservedObject var find: PageFind
@@ -632,6 +639,7 @@ private struct MailHintDraftReader: View {
 
 /// All Mail with the filtered-out mail showing: the row under the cursor decides the hints, so a move reads them again.
 private struct MailHintFilteredReader: View {
+    @EnvironmentObject private var all: AllAccounts
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var state = MailHintState.shared
     @ObservedObject var selection: ListSelection

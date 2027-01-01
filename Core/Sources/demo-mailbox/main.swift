@@ -3,13 +3,14 @@ import MossMailCore
 
 // Makes a data folder with a made-up mailbox, for screenshots (README, the guide) and hands-on tests: no real person,
 // company or email is in it. Never part of the app.
-//   swift run demo-mailbox <empty folder> [--two] [--asks] [--long]
+//   swift run demo-mailbox <empty folder> [--two] [--asks] [--long] [--many]
 //     --two: a second, personal account    --asks: with it, agents that ask to send an email from both
 //     --long: a topic of nine long, formatted emails with tables, code and quoted history, for the find (`counter`)
+//     --many: 1,500 more small threads in each account, a third of them in the inbox, to measure speed
 // Everything is dated relative to now, so the lists always look like today.
 
 let args = CommandLine.arguments
-guard args.count >= 2, args.dropFirst(2).allSatisfy({ ["--two", "--asks", "--long"].contains($0) }) else { print("usage: demo-mailbox <empty folder> [--two] [--asks] [--long]"); exit(64) }
+guard args.count >= 2, args.dropFirst(2).allSatisfy({ ["--two", "--asks", "--long", "--many"].contains($0) }) else { print("usage: demo-mailbox <empty folder> [--two] [--asks] [--long] [--many]"); exit(64) }
 let folder = DataFolder(path: args[1])
 try FileManager.default.createDirectory(atPath: folder.path, withIntermediateDirectories: true)
 _ = try folder.initialize(by: "demo-mailbox")
@@ -104,6 +105,19 @@ func thread(_ subject: String, labels: [String], unread: Bool = false, _ mails: 
     try store.save(thread: record, messages: messages)
     try index.upsert(account: account.id, thread: record, messages: messages)
     return (id, ids)
+}
+
+/// `--many`: a mailbox of a real size. The last two weeks are full of mail, the rest goes back a year.
+func crowd() throws {
+    guard args.contains("--many") else { return }
+    let what = ["Delivery", "Invoice", "Tasting", "Beans", "Order", "Meeting", "Repair", "Quote"], who = ["Kim", "Sam", "Noor", "Ivo", "Tess", "Lars", "Mina"]
+    for i in 0..<1500 {
+        let person = who[i % who.count], subject = "\(what[i % what.count]) \(1000 + i)"
+        let from = "\(person) Example <\(person.lowercased())\(i % 90)@post.example>"
+        var mails = [Mail(from: from, to: [me], hoursAgo: i < 500 ? Double(i) * 0.7 + 3 : Double(i) * 6, text: "Hello Robin,\n\n\(subject) is ready. Please look at it when you have time.\n\n\(person)")]
+        if i % 4 == 0 { mails.insert(Mail(from: me, to: [from], hoursAgo: mails[0].hoursAgo + 20, text: "Hello \(person),\n\nHow is \(subject) going?\n\nRobin"), at: 0) }
+        try thread(subject, labels: i % 3 == 0 ? ["INBOX"] : [], unread: i % 11 == 0, mails)
+    }
 }
 
 func summary(_ t: (id: String, messages: [String]), _ headline: String, _ full: String, agent: String = "claude", model: String = "sonnet") throws {
@@ -379,6 +393,7 @@ if let t = store.loadThread(freight.id), let m = store.loadMessages(of: t).last 
 let new = DraftRecord(kind: .new, from: account.email, to: ["Grace Whitfield <grace@riverbankhall.example>"], subject: "Friday tasting: cups and setup", createdBy: "user")
 try drafts.create(new, body: "Dear Grace,\n\nWe bring 50 cups, so there is no need to rent any. 17:00 is early enough.\n\nKind regards,\nRobin")
 
+try crowd()
 print("made \(made) threads for \(account.email) in \(folder.path)")
 
 // MARK: a second account
@@ -417,6 +432,7 @@ if args.contains("--two") {
     try DraftStore(folder: folder, accountId: account.id).create(
         DraftRecord(kind: .new, from: account.email, to: [nadia], subject: "The photo book", createdBy: "user"),
         body: "Hi Nadia,\n\nI have 40 photos already. Can you send me the ones from the lake?\n\nRobin")
+    try crowd()
     print("made \(made - before) threads for \(account.email)")
 
     if args.contains("--asks") {

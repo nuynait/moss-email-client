@@ -234,6 +234,7 @@ private struct ThreadTitle: View {
                 KeyHint("L", label: "toggle")
             }
             HStack(spacing: 8) {
+                TerminalAccountOfPage()
                 Text(participants).foregroundStyle(Theme.text)
                 Text("·").foregroundStyle(Theme.faint)
                 Text("\(vm.messages.count) message\(vm.messages.count == 1 ? "" : "s")").foregroundStyle(Theme.dimmer)

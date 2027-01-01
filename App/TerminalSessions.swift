@@ -28,14 +28,15 @@ extension MailSessionState {
 }
 
 struct TerminalSessionsView: View {
+    @EnvironmentObject private var all: AllAccounts
     @EnvironmentObject private var model: AppModel
     @ObservedObject var sessions: AgentSessions
     @ObservedObject var summaries: SummaryCenter
     @ObservedObject private var center = MailSessionCenter.shared
 
     var body: some View {
-        let list = model.mailSessionList
-        let running = list.filter { sessions.isLive($0) }.count
+        let list = model.listedSessions
+        let running = model.tabCount(7)
         VStack(spacing: 0) {
             HStack(spacing: 14) {
                 Text("SESSIONS").font(Theme.mono(15, .semibold)).foregroundStyle(Theme.amber)
@@ -63,26 +64,27 @@ struct TerminalSessionsView: View {
                 .font(Theme.mono(13.5)).padding(20).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .onAppear { sessions.refreshLive() }
+        .onAppear { model.hub.shown.forEach { $0.mail.sessions.refreshLive() } }
         // As in the Mail look: the states are polled only while this tab shows and the app is in front.
         .onReceive(Timer.publish(every: 2, tolerance: 0.5, on: .main, in: .common).autoconnect()) { _ in
-            if NSApp.isActive { sessions.refreshLiveSoon() }
+            if NSApp.isActive { model.hub.shown.forEach { $0.mail.sessions.refreshLiveSoon() } }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            sessions.refreshLive()
+            model.hub.shown.forEach { $0.mail.sessions.refreshLive() }
         }
     }
 
-    private func rows(_ list: [AgentSessionRecord], selected: String) -> some View {
+    private func rows(_ list: [(model: AppModel, record: AgentSessionRecord)], selected: String) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(list) { r in
-                        TerminalSessionRow(record: r, title: model.mailSessionTitle(r),
-                                           state: .of(r, sessions: sessions, summaries: summaries), selected: r.id == selected)
+                    ForEach(list, id: \.record.id) { m, r in
+                        TerminalSessionRow(record: r, title: m.mailSessionTitle(r),
+                                           state: .of(r, sessions: m.mail.sessions, summaries: m.summaries), selected: r.id == selected,
+                                           account: model.hub.inAll ? SessionAccountTag(m, r) : nil)
                             .id(r.id)
-                            .onTapGesture { if r.id != selected { model.leavingPane { center.selectedId = r.id } } }
-                            .contextMenu { MailSessionMenu(record: r, sessions: sessions) }
+                            .onTapGesture { if r.id != selected { model.leavingPane { model.onSession(r) } } }
+                            .contextMenu { MailSessionMenu(record: r, sessions: m.mail.sessions).environmentObject(m) }
                     }
                 }
             }
@@ -98,6 +100,7 @@ private struct TerminalSessionRow: View {
     let title: String
     let state: MailSessionState
     let selected: Bool
+    var account: SessionAccountTag?
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -107,7 +110,10 @@ private struct TerminalSessionRow: View {
                 Text(title).font(Theme.mono(13.5, .semibold)).foregroundStyle(Theme.bright).lineLimit(1)
                 Text(MailAgentLabels.line(record).lowercased() + " · " + MailAgentLabels.age(record.createdAt))
                     .font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer).lineLimit(1)
-                Text(state.label.lowercased()).font(Theme.mono(12.5)).foregroundStyle(state.terminalColor)
+                HStack(spacing: 0) {
+                    if let account { account.terminal.font(Theme.mono(12.5, .semibold)); Text(" · ").font(Theme.mono(12.5)).foregroundStyle(Theme.faint) }
+                    Text(state.label.lowercased()).font(Theme.mono(12.5)).foregroundStyle(state.terminalColor)
+                }
             }
             Spacer(minLength: 0)
         }

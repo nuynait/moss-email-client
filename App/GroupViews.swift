@@ -216,7 +216,8 @@ struct GroupView: View {
         return HStack(spacing: 14) {
             Text("◆ TOPIC").font(Theme.mono(15, .semibold)).foregroundStyle(Theme.blue)
             Text(g?.title ?? model.subject(gid)).font(Theme.mono(15, .semibold)).foregroundStyle(Theme.bright).lineLimit(1)
-            Text("· \(count) threads").font(Theme.mono(13)).foregroundStyle(Theme.dimmer)
+            Text("· \(count) threads").font(Theme.mono(13)).foregroundStyle(Theme.dimmer).fixedSize()
+            if model.hub.inAll { TerminalAccountName(model).font(Theme.mono(13, .semibold)).fixedSize() }
             if let st = model.tracking.state(gid) { StatusTagView(status: st.status) }
             Spacer()
             KeyHint("l", label: "edit links")

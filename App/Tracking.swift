@@ -356,15 +356,27 @@ final class TrackingCenter: ObservableObject {
 
     /// The Waiting tab: needs a follow-up (longest overdue first), then waiting (soonest follow-up first).
     func waitingRows(_ rows: [ThreadRow]) -> [ThreadRow] {
-        func rank(_ r: ThreadRow) -> (Int, Date) {
-            guard let s = state(r.id) else { return (9, .distantFuture) }
-            switch s.status {
-            case .followUp: return (0, s.followUpAt ?? .distantPast)
-            case .waiting: return (1, s.followUpAt ?? .distantFuture)
-            default: return (9, .distantFuture)
-            }
+        rows.filter { waitingRank($0).0 < 9 }.sorted { waitingRank($0) < waitingRank($1) }
+    }
+
+    /// 2:tracked by status: the order the groups stand in, so that `j` and `k` go down the list as it is shown.
+    func byStatus(_ rows: [ThreadRow]) -> [ThreadRow] {
+        var groups = Array(repeating: [ThreadRow](), count: MailStatus.order.count + 1)
+        for r in rows { groups[statusRank(r)].append(r) }
+        return groups.flatMap { $0 }
+    }
+
+    func statusRank(_ r: ThreadRow) -> Int {
+        state(r.id).flatMap { MailStatus.order.firstIndex(of: $0.status) } ?? MailStatus.order.count
+    }
+
+    func waitingRank(_ r: ThreadRow) -> (Int, Date) {
+        guard let s = state(r.id) else { return (9, .distantFuture) }
+        switch s.status {
+        case .followUp: return (0, s.followUpAt ?? .distantPast)
+        case .waiting: return (1, s.followUpAt ?? .distantFuture)
+        default: return (9, .distantFuture)
         }
-        return rows.filter { rank($0).0 < 9 }.sorted { rank($0) < rank($1) }
     }
 
     var followUpCount: Int { count(.followUp) }

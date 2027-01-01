@@ -77,6 +77,7 @@ final class AppModel: ObservableObject {
             guard screen != oldValue else { return }
             AppLog.info("screen", screen.logName)
             searchIsBack()
+            hub.all.tabMoved(self)
         }
     }
     @Published var showHelp = false
@@ -265,8 +266,8 @@ final class AppModel: ObservableObject {
     /// right side (MailWorkspace watches it), not every view that watches the model.
     let peek = PeekState()
     private var peekTask: Task<Void, Never>?
-    /// When the selection last asked for a thread beside the list: a move soon after it is a held j/k.
-    private var peekMovedAt = Date.distantPast
+    /// When the cursor last asked for a thread beside the list, in any account: a move soon after it is a held j/k.
+    private static var peekMovedAt = Date.distantPast
     private var peekRowDate: Date?
     private var peekQueued = false
     /// Counts `openThread` calls: a click in the list that opened a row is not also a click that leaves the thread.
@@ -287,7 +288,12 @@ final class AppModel: ObservableObject {
     @Published var goPending = false
     /// `z` was pressed: `z` `t` `b` next place the selected row (DESIGN.md §37).
     @Published var zPending = false
-    @Published var scrollCommand = ScrollCommand(place: .center, tick: 0)
+    /// One for the list of all accounts, so that another owner isn't a new command.
+    var scrollCommand: ScrollCommand {
+        get { hub.inAll ? hub.all.scrollCommand : ownScroll }
+        set { if hub.inAll { hub.all.scrollCommand = newValue } else { ownScroll = newValue } }
+    }
+    @Published private var ownScroll = ScrollCommand(place: .center, tick: 0)
     /// `l`: marking related topics (DESIGN.md §31).
     @Published var link: LinkMode?
     /// `o` on a parent topic: its subtopic list, over the tab it was opened from.
@@ -299,22 +305,21 @@ final class AppModel: ObservableObject {
     /// A yes/no question in the bar (`y` yes, any other key no).
     @Published var question: Question?
     /// `y` was given to losing an agent's unsent text; the action behind it runs without asking again.
-    private var leavingAgreed = false
+    private static var leavingAgreed = false
     /// The window's look (Mail or Terminal), appearance and the Mail look's layout (DESIGN.md §41).
     let look: LookPrefs
     /// ⌘K: the command list.
     @Published var paletteOpen = false
     /// The list tab to return to from `8:search`.
     var lastListTab = 1
-    /// The open thread was opened from the global search.
-    var foundFrom: FoundFrom?
-    /// `⌘F` and `/` (DESIGN.md §47).
-    let find = PageFind()
+    /// `⌘F` and `/` (DESIGN.md §47). All Accounts has one for all of them.
+    var find: PageFind { hub.inAll ? hub.all.find : ownFind }
+    let ownFind = PageFind()
     var findQueued = false
-    /// The linked topic a search went into.
-    var findTopic: String?
-    /// The words the results on screen are for.
-    var findTyped: String?
+    /// This account's place in All Accounts is the one in use, or the one alone; the other one is kept.
+    var placeIsAll = false
+    var aside: Place?
+    var isMoving = false
     /// All mail while linking (LinkFind.swift).
     private(set) lazy var linkResults: MailResults = {
         let r = MailResults { [weak self] in self.map { [$0] } ?? [] }
@@ -323,7 +328,7 @@ final class AppModel: ObservableObject {
     }()
     var linkQueued = false
     /// The Search tab.
-    var results: MailResults { hub.globalOpen ? hub.global : ownResults }
+    var results: MailResults { hub.inAll ? hub.global : ownResults }
     private(set) lazy var ownResults: MailResults = {
         let r = MailResults { [weak self] in self.map { [$0] } ?? [] }
         r.onOpen = { [weak self] _, result in self?.openResult(result) }
@@ -418,8 +423,21 @@ final class AppModel: ObservableObject {
             if self.mail.accountState == .filtersStep, !self.isAdding { self.tools.reload(); self.toolsStep = true }
         }
         mail.sessions.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &forwards)
-        mail.openDraft = { [weak self] in self?.compose?.record.draftId }
-        mail.holdsCursor = { [weak self] id in self?.linkHolds(id) ?? false }
+        mail.openDrafts = { [weak self] in self?.openDrafts.map(\.record.draftId) ?? [] }
+        mail.holdsCursor = { [weak self] id in
+            guard let self else { return false }
+            if self.isMoving || self.linkHolds(id) { return true }
+            guard self.hub.inAll, self.link == nil else { return false }
+            self.hub.all.checkSoon()
+            return true
+        }
+        mail.picked = { [weak self] id in self.map { $0.hub.all.chose(id, in: $0) } }
+        mail.rowsGo = { [weak self] ids in self.map { $0.hub.all.going(ids, of: $0) } ?? false }
+        mail.passNotice = { [weak hub] text in
+            guard let hub, hub.inAll else { return false }
+            hub.all.notice = text
+            return true
+        }
         mail.onDraftsSettled = { [weak self] in self?.reloadDrafts() }
         // The Mail look's thread beside the list follows the selection, the screen and new mail.
         // Marked as loading in the same moment the selection moves, so the right side never draws the new row
@@ -427,6 +445,7 @@ final class AppModel: ObservableObject {
         mail.selection.$id.removeDuplicates().sink { [weak self] id in
             guard let self else { return }
             if let id, !ThreadGroup.isGroupId(id), self.peekVM != nil, self.peekVM?.threadId != id { self.peekLoading = id }
+            self.hub.all.chose(id, in: self)
             self.queuePeek()
         }.store(in: &forwards)
         mail.$rows.sink { [weak self] _ in self?.queuePeek() }.store(in: &forwards)
@@ -434,8 +453,8 @@ final class AppModel: ObservableObject {
         look.$showList.sink { [weak self] _ in self?.queuePeek() }.store(in: &forwards)
         look.$look.sink { [weak self] _ in self?.queuePeek() }.store(in: &forwards)
         // The search follows its words, the screen and the rows.
-        for change in [find.$text.map { _ in }.eraseToAnyPublisher(), find.$mode.map { _ in }.eraseToAnyPublisher(),
-                       find.$isOpen.map { _ in }.eraseToAnyPublisher(), $screen.map { _ in }.eraseToAnyPublisher(),
+        for change in [ownFind.$text.map { _ in }.eraseToAnyPublisher(), ownFind.$mode.map { _ in }.eraseToAnyPublisher(),
+                       ownFind.$isOpen.map { _ in }.eraseToAnyPublisher(), $screen.map { _ in }.eraseToAnyPublisher(),
                        $groupView.map { $0?.gid }.removeDuplicates().map { _ in }.eraseToAnyPublisher(), $link.map { _ in }.eraseToAnyPublisher(),
                        $draftList.map { _ in }.eraseToAnyPublisher(), mail.$rows.map { _ in }.eraseToAnyPublisher(),
                        mail.$hidden.map { _ in }.eraseToAnyPublisher()] {
@@ -449,7 +468,7 @@ final class AppModel: ObservableObject {
         }
         send.reopen = { [weak self] id in
             guard let self else { return }
-            self.hub.show(self) { self.openDraft(id) }
+            self.hub.bring(self) { self.openDraft(id) }
         }
         // A crash or quit during a send hold sent nothing; those drafts say so (§23.3).
         // The drafts list is read once here and kept current after (every app change reloads it, and `mossmail draft`
@@ -544,8 +563,9 @@ final class AppModel: ObservableObject {
         MailHintState.shared.clearUndo()
     }
 
-    func cameOnScreen() {
-        isOnScreen = true
+    /// `owner`: false for the accounts of All Accounts whose rows are only listed.
+    func cameOnScreen(owner: Bool = true) {
+        isOnScreen = owner
         settingsLoaded()
         queuePeek()
         reloadDrafts()
@@ -851,7 +871,7 @@ final class AppModel: ObservableObject {
             if agentStep { return "agentAccess" }
             if link != nil { return "link" }
             if n == 8 { return "searchTab" }
-            if !mail.marked.isEmpty, Self.mailbox(forTab: n) != nil { return "marked" }
+            if markedCount > 0, Self.mailbox(forTab: n) != nil { return "marked" }
             if groupView != nil { return "topicList" }
             if n == 4 { return "draftsTab" }
             if n == 7 { return "sessionsTab" }
@@ -883,7 +903,7 @@ final class AppModel: ObservableObject {
         case .filtersStep: return (agentStep ? "AGENTS" : toolsStep ? "TOOLS" : "FILTERS", Theme.amber)
         default: break
         }
-        if mail.showsBanner { return ("STALLED", Theme.red) }
+        if hub.shown.contains(where: \.mail.showsBanner) { return ("STALLED", Theme.red) }
         if vimEditing { return ("VIM", Theme.green) }
         if case .draft = screen { return ("DRAFT", Theme.amber) }
         if send.isHolding { return ("SENDING", Theme.amber) }
@@ -960,7 +980,9 @@ final class AppModel: ObservableObject {
     /// Leaving an agent's pane stops its session (DESIGN.md §43.3), so text typed there and not sent would be lost:
     /// asked first, and `y` runs `go`. Without such text `go` runs at once.
     func leavingPane(_ go: @escaping () -> Void) {
-        guard !leavingAgreed, let text = AgentFocus.unsent() else { go(); return }
+        // The question is asked in the window, which is about the account under the cursor.
+        if hub.inAll, placeIsAll, self !== hub.current { hub.current.leavingPane(go); return }
+        guard !Self.leavingAgreed, let text = AgentFocus.unsent() else { go(); return }
         let line = text.split(separator: "\n").first.map(String.init) ?? text
         let window = NSApp.windows.first { $0.identifier?.rawValue == "main" }
         let pane = window?.firstResponder as? AgentTerminalView
@@ -969,10 +991,10 @@ final class AppModel: ObservableObject {
         question = Question(text: "Leave and lose the text you didn't send?",
                             detail: "“\(line.count > 70 ? String(line.prefix(70)) + "…" : line)” is still in the agent's input box",
                             noNotice: "nothing lost · the text is still there",
-                            yes: { [weak self] in
-                                self?.leavingAgreed = true
+                            yes: {
+                                Self.leavingAgreed = true
                                 go()
-                                self?.leavingAgreed = false
+                                Self.leavingAgreed = false
                             },
                             no: { if let pane, let window { window.makeFirstResponder(pane) } })
     }
@@ -984,24 +1006,37 @@ final class AppModel: ObservableObject {
     private func goTabNow(_ n: Int) {
         if screen != .tab(n) { leaveFind() }
         if Self.mailbox(forTab: n) != nil { lastListTab = n }
-        if currentTab != n { mail.marked = [] }
+        if currentTab != n { clearMarks() }
         screen = .tab(n)
         threadVM = nil
         groupView = nil
-        let filterChanged = filterTab != n
-        filterTab = n
-        mail.rowFilter = rowFilter(forTab: n)
-        if let box = Self.mailbox(forTab: n), mail.mailbox != box || filterChanged { mail.show(box) }
+        if showList(ofTab: n), hub.inAll { hub.all.start() }
+        if hub.inAll { hub.all.checkDraft(); hub.all.checkSession() }
         // Nothing searched yet: the cursor is in the box.
         if n == 8, results.current == nil { find.open(.mail, home: .results) }
     }
 
-    private var filterTab = 1
+    /// The rows of a list tab. true: it is another list now.
+    @discardableResult
+    func showList(ofTab n: Int) -> Bool {
+        let filterChanged = filterTab != n
+        filterTab = n
+        mail.rowFilter = rowFilter(forTab: n)
+        guard let box = Self.mailbox(forTab: n), mail.mailbox != box || filterChanged else { return false }
+        mail.show(box)
+        return true
+    }
+
+    var filterTab = 1
 
     /// 2:tracked hides finished topics; 3:waiting shows follow-ups and waiting; 9:finished shows Done or Cancelled.
-    private func rowFilter(forTab n: Int) -> (([ThreadRow]) -> [ThreadRow])? {
+    func rowFilter(forTab n: Int) -> (([ThreadRow]) -> [ThreadRow])? {
         switch n {
-        case 2: return { [weak self] rows in rows.filter { !(self?.tracking.isFinished($0.id) ?? false) } }
+        case 2: return { [weak self] rows in
+            guard let self else { return rows }
+            let open = rows.filter { !self.tracking.isFinished($0.id) }
+            return self.hub.look.groupsTracked ? self.tracking.byStatus(open) : open
+        }
         case 3: return { [weak self] rows in self?.tracking.waitingRows(rows) ?? rows }
         case 9: return { [weak self] rows in
             guard let self else { return rows }
@@ -1013,9 +1048,13 @@ final class AppModel: ObservableObject {
 
     /// `v` on 9:finished.
     func switchFinished() {
-        finishedKind = finishedKind == .done ? .cancelled : .done
-        mail.selectedId = nil
-        mail.reloadRows()
+        let kind = finishedKind == .done ? TrackStatus.cancelled : .done
+        for m in hub.shown {
+            m.finishedKind = kind
+            m.mail.selectedId = nil
+            m.mail.reloadRows()
+        }
+        if hub.inAll { hub.all.start() }
     }
 
     func openThread(_ id: String) {
@@ -1024,8 +1063,11 @@ final class AppModel: ObservableObject {
 
     private func openThreadNow(_ id: String) {
         openCount += 1
+        if hub.inAll { hub.all.take(self) }
         // Opening one thread ends a batch selection (DESIGN.md §35).
-        mail.marked = []
+        clearMarks()
+        // A draft that was open is left as `esc` leaves it.
+        if let c = compose { compose = nil; Task { await leave(c); reloadDrafts() } }
         if ThreadGroup.isGroupId(id) { openGroup(id); return }
         // Only in Gmail (`f`): it downloads, then opens if it is still the one under the cursor.
         if mail.filteredRow(id) != nil {
@@ -1058,13 +1100,14 @@ final class AppModel: ObservableObject {
 
     private func closeThreadNow() {
         guard case .thread(let id, let n) = screen else { return }
-        if backToGlobal(id, tab: n) { threadVM = nil; return }
         // Mail look with the list showing: the thread stays on the right; the keys go back to the list.
         if look.isMail, look.showList, let vm = threadVM, vm.returnTab == n { peekVM = vm; peekRowDate = mail.rows.first { $0.id == id }?.lastDate }
         screen = .tab(n)
         threadVM = nil
-        if n != 8 { mail.selectedId = id }
+        // An email that was archived here is on its way out of the list: the cursor is on the next one already.
+        if n != 8, !mail.leaving.contains(id) { mail.selectedId = id }
         mail.reloadRows()
+        if hub.inAll { hub.all.pageClosed() }
     }
 
     // MARK: the Mail look's thread beside the list (DESIGN.md §41)
@@ -1087,9 +1130,46 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Its thread isn't wanted beside the list anymore.
+    func stopPeek() {
+        peekTask?.cancel()
+        if peekLoading != nil { peekLoading = nil }
+    }
+
+    /// The thread beside the list right now, for a key that came before it was read.
+    func showPeekNow() {
+        guard let id = peekWanted, peekVM?.threadId != id else { return }
+        stopPeek()
+        let vm = ThreadViewModel(threadId: id, returnTab: currentTab)
+        vm.load(from: mail)
+        peekRowDate = mail.rows.first { $0.id == id }?.lastDate
+        peekVM = vm.thread == nil ? nil : vm
+        if find.isOpen { queueFind() }
+    }
+
+    /// Moves closer than 0.12 s are a held j/k (key repeat).
+    private func isHeldMove() -> Bool {
+        let now = Date()
+        defer { Self.peekMovedAt = now }
+        return now.timeIntervalSince(Self.peekMovedAt) < 0.12
+    }
+
+    /// In All Accounts the cursor is on this account's row: the window is about it once its thread can be shown, or at
+    /// once when there is none to show.
+    private func comeAlong(held: Bool) {
+        guard hub.all.pending === self else { return }
+        peekTask?.cancel()
+        guard held else { hub.all.arrived(self); return }
+        peekTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            if !Task.isCancelled, let self { self.hub.all.arrived(self) }
+        }
+    }
+
     private func updatePeek() {
-        guard isOnScreen else { return }
+        guard isOnScreen || hub.all.pending === self else { return }
         guard let id = peekWanted else {
+            if hub.all.pending === self { comeAlong(held: isHeldMove()); return }
             peekTask?.cancel()
             if peekLoading != nil { peekLoading = nil }
             // Kept while a thread is open (esc hands it back); dropped when nothing is selected or the list is gone.
@@ -1099,16 +1179,18 @@ final class AppModel: ObservableObject {
         // Same thread: reload only when new mail changed its row.
         if let vm = peekVM, vm.threadId == id {
             let date = mail.rows.first { $0.id == id }?.lastDate
-            guard date != nil, date != peekRowDate else { return }
+            guard date != nil, date != peekRowDate else {
+                if peekLoading != nil { stopPeek() }
+                comeAlong(held: isHeldMove())
+                return
+            }
         }
         peekTask?.cancel()
         if peekLoading != id { peekLoading = id }
         // A move on its own loads at once. Moves closer than 0.12 s are a held j/k (key repeat): the thread waits until
         // the keys stop, so the list moves without drawing every thread it passes (each one cost as much as the
         // move, keeping the main thread busy the whole time). Files are read off the main thread.
-        let now = Date()
-        let wait: UInt64 = now.timeIntervalSince(peekMovedAt) < 0.12 ? 120_000_000 : 0
-        peekMovedAt = now
+        let wait: UInt64 = isHeldMove() ? 120_000_000 : 0
         peekTask = Task { [weak self] in
             if wait > 0 { try? await Task.sleep(nanoseconds: wait) }
             guard !Task.isCancelled, let self else { return }
@@ -1119,15 +1201,16 @@ final class AppModel: ObservableObject {
                 // The message that opens (the newest) is parsed here too, not while drawing.
                 return (t, msgs, msgs.last?.htmlBody.map(RichText.parse))
             }.value
-            guard !Task.isCancelled, self.peekWanted == id else { return }
+            guard !Task.isCancelled, self.peekWanted == id, self.isOnScreen || self.hub.all.pending === self else { return }
             self.peekLoading = nil
-            guard let (t, msgs, doc) = loaded else { self.peekVM = nil; return }
+            guard let (t, msgs, doc) = loaded else { self.peekVM = nil; self.hub.all.arrived(self); return }
             if let doc, let last = msgs.last { RichCache.put(last.id, doc) }
             let vm = self.peekVM?.threadId == id ? self.peekVM! : ThreadViewModel(threadId: id, returnTab: self.currentTab)
             vm.apply(t, msgs)
             if self.find.isOpen { self.queueFind() }
             self.peekRowDate = self.mail.rows.first { $0.id == id }?.lastDate
             if self.peekVM !== vm { self.peekVM = vm }
+            self.hub.all.arrived(self)
         }
     }
 
@@ -1158,8 +1241,19 @@ final class AppModel: ObservableObject {
 
     /// `c` anywhere: a new email (not on a topic). Your newest new-email draft opens if there is one (§39).
     func composeNew() {
+        // In All Accounts it goes out from the first account; From changes that.
+        if hub.inAll, let first = hub.all.models.first(where: { $0.mail.drafts != nil }), first !== self {
+            var back: (AppModel, String)?
+            if case .thread(let id, _) = screen { back = (self, id) }
+            leavingPane { [hub] in
+                hub.all.take(first)
+                first.composeNew()
+                hub.all.draftBack = back
+            }
+            return
+        }
         guard let drafts = mail.drafts, let me = mail.account?.email else { return }
-        if let c = compose, c.record.threadId == nil, c.record.kind == .new { c.focusEditor(); return }
+        if let c = compose, case .draft = screen, c.record.threadId == nil, c.record.kind == .new { c.focusEditor(); return }
         if let d = drafts.resume(thread: nil) {
             openDraft(d.draftId)
             resumedNotice(d)
@@ -1224,9 +1318,11 @@ final class AppModel: ObservableObject {
     }
 
     func openDraft(_ id: String, fresh: Bool = false) {
-        if !leavingAgreed, AgentFocus.unsent() != nil { leavingPane { self.openDraft(id, fresh: fresh) }; return }
+        if !Self.leavingAgreed, AgentFocus.unsent() != nil { leavingPane { self.openDraft(id, fresh: fresh) }; return }
+        if hub.inAll { hub.all.take(self); hub.all.draftBack = nil }
         // It waits behind a search of all mail: back to it.
         if find.back?.compose?.record.draftId == id { backFromMail(); return }
+        closeAside(draft: id)
         // The draft open now is left first (saved, settled, its open time set), so the one opened is the newest.
         if let open = compose, open.record.draftId != id {
             Task {
@@ -1240,7 +1336,7 @@ final class AppModel: ObservableObject {
         drafts.markOpened(id)
         // Gone (sent or deleted elsewhere): the lists and draft cards that still showed it are brought up to date.
         guard let r = drafts.load(id) else { mail.notice = "draft not found · it was sent or deleted"; reloadDrafts(); return }
-        if let open = compose, open.record.draftId == id { open.focusEditor(); return }
+        if let open = compose, open.record.draftId == id, case .draft = screen { open.focusEditor(); return }
         let quoted = r.quotedMessageId.flatMap { q in r.threadId.flatMap { MailStore(folder: mail.dataFolder, accountId: mail.account?.id ?? "").loadMessage($0, q) } }
         let c = ComposeModel(record: r, body: drafts.body(id), store: drafts, quoted: quoted, settings: AppSettings.load())
         c.onVimChanged = { [weak self] open in
@@ -1310,8 +1406,15 @@ final class AppModel: ObservableObject {
         } else if find.isOpen, find.home == .list {
             // The search of its list goes on there.
             screen = .tab(n)
+            if hub.inAll { hub.all.pageClosed() }
         } else {
             goTab(n)
+            guard hub.inAll else { return }
+            // A new email over another account's open thread.
+            if let back = hub.all.draftBack, back.model.placeIsAll {
+                hub.all.draftBack = nil
+                back.model.openThread(back.thread)
+            } else { hub.all.pageClosed() }
         }
     }
 
@@ -1407,7 +1510,7 @@ final class AppModel: ObservableObject {
         confirm = nil
         try? mail.drafts?.setStatus(c.record.draftId, .draft, declined: edit ? "edit" : "no")
         reloadDrafts()
-        if edit { hub.show(self) { self.openDraft(c.record.draftId) } } else { hub.current.mail.notice = "not sent · \(c.requestedBy ?? "the agent") is told it was declined" }
+        if edit { hub.bring(self) { self.openDraft(c.record.draftId) } } else { hub.current.mail.notice = "not sent · \(c.requestedBy ?? "the agent") is told it was declined" }
         DispatchQueue.main.async { [weak self] in self?.checkSendRequests() }
     }
 
@@ -1677,7 +1780,7 @@ final class AppModel: ObservableObject {
             case (",", false): openSettings(); return true
             case ("q", false): NSApp.terminate(nil); return true
             case ("w", false): NSApp.keyWindow?.performClose(nil); return true
-            case ("r", false): mail.retryNow(); mail.notice = "fetching now"; return true
+            case ("r", false): fetchNow(); return true
             case ("[", false):
                 if case .settings = screen { stepSettingsTab(-1); return true }
             case ("]", false):
@@ -1696,7 +1799,7 @@ final class AppModel: ObservableObject {
             let down = chars.lowercased() == "d"
             if let c = confirm, c.full { reviewScroller.halfPage(down: down); return true }
             if case .thread = screen, let vm = threadVM { vm.scroller.halfPage(down: down); return true }
-            if case .tab(let n) = screen, Self.mailbox(forTab: n) != nil { mail.moveSelection(down ? 10 : -10); return true }
+            if case .tab(let n) = screen, Self.mailbox(forTab: n) != nil { moveCursor(down ? 10 : -10); return true }
             return false
         }
 
@@ -1929,7 +2032,7 @@ final class AppModel: ObservableObject {
             }
         }
         // Rows marked with `x`: ⇧S, l and e act on all of them; every other key on the row under the cursor.
-        if !mail.marked.isEmpty {
+        if markedCount > 0 {
             switch (chars.lowercased(), shift) {
             case ("s", true): summarizeMarked(); return true
             case ("l", false): linkMarked(); return true
@@ -1941,12 +2044,12 @@ final class AppModel: ObservableObject {
         case ("x", false): mail.toggleMarked()
         case ("l", false): if let id = mail.selectedId { startLink(id) }
         case ("v", false) where n == 9: switchFinished()
-        case ("j", false): mail.moveSelection(1)
-        case ("k", false): mail.moveSelection(-1)
+        case ("j", false): moveCursor(1)
+        case ("k", false): moveCursor(-1)
         case ("g", true): selectEdge(last: true)
         case ("o", false): if let id = mail.selectedId { openThread(id) }
         case ("e", false): if let id = mail.selectedId { archiveTracked(id) }
-        case ("u", false): mail.undo()
+        case ("u", false): undoLast()
         case ("l", true): if let id = mail.selectedId { toggleTracked(id) }
         case ("t", false): if let id = mail.selectedId { openStatusPicker(id) }
         case ("d", false): if let id = mail.selectedId { openDeferPicker(id) }
@@ -1959,7 +2062,7 @@ final class AppModel: ObservableObject {
             if let id = mail.selectedId, let m = latestMessage(id) { answer(m, all: shift) }
         case ("f", false):
             if n != 6 { mail.notice = "f shows filtered-out mail in 6:all and 8:search" }
-            else { mail.filtered.toggle() }
+            else { toggleFilteredMail() }
         case ("s", false): mail.notice = laterNotice("s")
         default:
             if isReturn, let id = mail.selectedId { openThread(id); return true }
@@ -2008,8 +2111,8 @@ final class AppModel: ObservableObject {
     private func handleDraftsTab(chars: String, isReturn: Bool) -> Bool {
         if let n = Int(chars), (1...9).contains(n) { goTab(n); return true }
         switch chars {
-        case "j": draftsRow = min(max(0, draftList.count - 1), draftsRow + 1)
-        case "k": draftsRow = max(0, draftsRow - 1)
+        case "j": moveDraftRow(1)
+        case "k": moveDraftRow(-1)
         case "c": composeNew()
         case "g": goPending = true
         case "G": selectEdge(last: true)
@@ -2035,9 +2138,9 @@ final class AppModel: ObservableObject {
         if groupView != nil { groupView?.row = last ? max(0, (groupView.map { groups.children($0.gid).count } ?? 1) - 1) : 0; return }
         if link != nil { let items = linkItems(); mail.selectedId = last ? items.last?.id : items.first?.id; return }
         switch n {
-        case 4: draftsRow = last ? max(0, draftList.count - 1) : 0
+        case 4: moveDraftRow(last ? 1_000_000 : -1_000_000)
         case 8: results.selectEdge(last: last)
-        default: if Self.mailbox(forTab: n) != nil { mail.selectEdge(last: last) }
+        default: if Self.mailbox(forTab: n) != nil { if hub.inAll { hub.all.edge(last: last) } else { mail.selectEdge(last: last) } }
         }
     }
 
@@ -2059,9 +2162,9 @@ final class AppModel: ObservableObject {
 
     /// `esc`: the innermost thing closes.
     private func closeAnything() -> Bool {
-        if mail.showsBanner { mail.bannerHidden = true; return true }
-        if !mail.marked.isEmpty, case .tab = screen, link == nil, groupView == nil {
-            mail.marked = []
+        if hub.shown.contains(where: \.mail.showsBanner) { hub.shown.forEach { if $0.mail.showsBanner { $0.mail.bannerHidden = true } }; return true }
+        if markedCount > 0, case .tab = screen, link == nil, groupView == nil {
+            clearMarks()
             mail.notice = "selection cleared"
             return true
         }
@@ -2144,11 +2247,13 @@ final class AppModel: ObservableObject {
             statusPicker = nil
             if !p.batch.isEmpty {
                 // Marked rows: the choice goes to every tracked thread among them; all of them are archived.
-                let tracked = trackedThreads(in: p.batch)
-                for t in tracked { tracking.setStatus(t, status) }
-                archiveBatch(p.batch)
-                mail.marked = []
-                mail.notice = "\(p.batch.count) archived · \(tracked.count) tracked marked \(status?.title.lowercased() ?? "done") · u brings them all back"
+                var tracked = 0
+                for part in p.batch {
+                    for t in part.model.trackedThreads(in: part.ids) { part.model.tracking.setStatus(t, status); tracked += 1 }
+                }
+                archive(p.batch)
+                clearMarks()
+                mail.notice = "\(p.batch.total) archived · \(tracked) tracked marked \(status?.title.lowercased() ?? "done") · u brings them all back"
                 return
             }
             tracking.setStatus(p.threadId, status)
@@ -2194,34 +2299,44 @@ final class AppModel: ObservableObject {
     /// `⇧S` with marked rows: each topic's summary in its own session. Topics without a session share one agent
     /// picker; the agent, model and effort picked there start all of them.
     func summarizeMarked() {
-        let ids = markedInOrder
-        var ready: [String] = [], needSession: [String] = [], skipped = 0
-        for id in ids {
-            let newest = ThreadGroup.isGroupId(id) ? nil : mail.thread(id)?.1.last?.id
-            // A thread inside a topic is summarized as that topic.
-            let target = ThreadGroup.isGroupId(id) ? id : (groups.group(of: id)?.id ?? id)
-            if ready.contains(target) || needSession.contains(target) { continue }
-            if summaries.refusal(target, newestId: target == id ? newest : nil) != nil { skipped += 1; continue }
-            if mail.sessions.session(thread: target) != nil { ready.append(target) } else { needSession.append(target) }
+        var ready: [(of: SummaryCenter, id: String)] = [], needSession = ready, skipped = 0
+        for part in markedParts {
+            let m = part.model
+            var seen = Set<String>()
+            for id in part.ids {
+                let newest = ThreadGroup.isGroupId(id) ? nil : m.mail.thread(id)?.1.last?.id
+                // A thread inside a topic is summarized as that topic.
+                let target = ThreadGroup.isGroupId(id) ? id : (m.groups.group(of: id)?.id ?? id)
+                if seen.contains(target) { continue }
+                if m.summaries.refusal(target, newestId: target == id ? newest : nil) != nil { skipped += 1; continue }
+                seen.insert(target)
+                if m.mail.sessions.session(thread: target) != nil { ready.append((m.summaries, target)) } else { needSession.append((m.summaries, target)) }
+            }
         }
-        mail.marked = []
+        clearMarks()
         let skippedText = skipped > 0 ? " · \(skipped) skipped (already summarized or queued)" : ""
-        for id in ready { summaries.request(id, choice: nil) }
+        for r in ready { r.of.request(r.id, choice: nil) }
         guard !needSession.isEmpty else {
             mail.notice = ready.isEmpty ? "nothing to summarize\(skippedText)" : "\(ready.count) summar\(ready.count == 1 ? "y" : "ies") queued in their sessions\(skippedText)"
             return
         }
-        let summaries = summaries
-        let count = ready.count
+        let count = ready.count, waiting = needSession
         agentPicker = AgentPicker(title: "summary · \(needSession.count) topic\(needSession.count == 1 ? "" : "s") without a session · each gets its own",
                                   initial: SummarySettings.choice) { [weak self] choice in
-            for id in needSession { summaries.request(id, choice: choice) }
-            self?.mail.notice = "\(count + needSession.count) summaries queued · \(needSession.count) new session\(needSession.count == 1 ? "" : "s")\(skippedText)"
+            for r in waiting { r.of.request(r.id, choice: choice) }
+            self?.mail.notice = "\(count + waiting.count) summaries queued · \(waiting.count) new session\(waiting.count == 1 ? "" : "s")\(skippedText)"
         }
     }
 
     /// `l` with marked rows: they become one topic. A marked parent keeps its id and takes the others in.
     func linkMarked() {
+        let parts = markedParts
+        if parts.count > 1 {
+            mail.notice = "nothing linked · the marked emails are in \(parts.map(\.model.accountTitle).formatted(.list(type: .and))) · a topic can only have emails of one account"
+            return
+        }
+        // The one account they are in, when the cursor is on another one's row.
+        if let m = parts.first?.model, m !== self { hub.all.take(m); m.linkMarked(); return }
         let ids = markedInOrder
         guard threads(of: ids).count >= 2 else { mail.notice = "mark two or more threads with x to link them"; return }
         if let gid = ids.first(where: ThreadGroup.isGroupId) {
@@ -2230,27 +2345,35 @@ final class AppModel: ObservableObject {
         } else {
             link = LinkMode(anchor: ids[0], editing: nil, checked: Array(ids.dropFirst()))
         }
-        mail.marked = []
+        clearMarks()
         finishLink()
     }
 
     /// `e` with marked rows: tracked ones still open first ask Done or Cancelled (for every tracked one marked);
     /// then all are archived together, and `u` brings them all back.
     func archiveMarked() {
-        let ids = markedInOrder
-        let open = trackedThreads(in: ids).filter { !(tracking.state($0)?.status.isFinished ?? true) }
-        if !open.isEmpty {
-            let tracked = trackedThreads(in: ids).count
-            statusPicker = StatusPicker(threadId: ids[0], subject: "\(ids.count) marked · \(tracked) tracked get this status",
-                                        state: nil, archiving: true, batch: ids)
+        let parts = markedParts
+        guard let first = parts.first?.ids.first else { return }
+        let tracked = parts.flatMap { p in p.model.trackedThreads(in: p.ids).map { (p.model, $0) } }
+        if tracked.contains(where: { m, id in !(m.tracking.state(id)?.status.isFinished ?? true) }) {
+            statusPicker = StatusPicker(threadId: first, subject: "\(parts.total) marked · \(tracked.count) tracked get this status",
+                                        state: nil, archiving: true, batch: parts)
             return
         }
-        archiveBatch(ids)
-        mail.marked = []
-        mail.notice = "\(ids.count) archived · u brings them all back"
+        archive(parts)
+        clearMarks()
+        mail.notice = "\(parts.total) archived · u brings \(parts.total == 1 ? "it" : "them all") back"
     }
 
-    /// Archives list rows together (one undo). Threads not in Gmail's inbox just leave the inbox tab.
+    /// Marked rows of every account that has some, each archived in its own: one undo.
+    private func archive(_ parts: [MarkedPart]) {
+        // The cursor goes past all of them, not from one account's to the next one's.
+        if hub.inAll { hub.all.skip(Set(parts.flatMap { p in p.ids.map(p.model.rowKey) })) }
+        MailController.asOneUndo { for p in parts { p.model.archiveBatch(p.ids) } }
+        if parts.count > 1 { MailHintState.shared.noteUndoable(archived: parts.reduce(0) { $0 + $1.model.threads(of: $1.ids).count }) }
+    }
+
+    /// Archives list rows together. Threads not in Gmail's inbox just leave the inbox tab.
     private func archiveBatch(_ ids: [String]) {
         let all = threads(of: ids)
         let inInbox = all.filter { mail.anyRow($0)?.labelIds.contains(Gmail.SystemLabel.inbox) ?? false }
@@ -2396,7 +2519,7 @@ final class AppModel: ObservableObject {
             }
         case ("u", true): mail.setUnread(true, vm.threadId); closeThread()
         case ("i", true): mail.setUnread(false, vm.threadId)
-        case ("u", false): mail.undo()
+        case ("u", false): undoLast()
         case ("a", false): vm.nextAttachment()
         case ("s", false):
             if vm.chosenAttachment != nil { vm.useAttachment(mail, save: true) } else { mail.notice = laterNotice("s") }

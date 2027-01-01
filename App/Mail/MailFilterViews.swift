@@ -252,17 +252,19 @@ struct MailFiltersStep: View {
 
 /// The button in All Mail's header: shows the filtered-out mail between the stored topics.
 struct MailFilteredToggle: View {
-    @ObservedObject var filters: MailFilterCenter
-    @ObservedObject var filtered: FilteredMail
+    @EnvironmentObject private var all: AllAccounts
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var mail: MailController
 
     var body: some View {
-        if filters.set.gmailQuery != nil {
-            IconButton(icon: "line.3.horizontal.decrease.circle\(filtered.on ? ".fill" : "")",
-                       help: filtered.problem ?? (filtered.on ? "Hide the mail your Gmail filters keep off this Mac (f)"
+        let on = model.showsFilteredMail, problem = model.hub.shown.lazy.compactMap(\.mail.filtered.problem).first
+        if model.hasFilteredMail {
+            IconButton(icon: "line.3.horizontal.decrease.circle\(on ? ".fill" : "")",
+                       help: problem ?? (on ? "Hide the mail your Gmail filters keep off this Mac (f)"
                                                   : "Show the mail your Gmail filters keep off this Mac (f)"),
-                       on: filtered.on) { filtered.toggle() }
+                       on: on) { model.toggleFilteredMail() }
                 .overlay(alignment: .topTrailing) {
-                    if filtered.on, filtered.problem != nil {
+                    if on, problem != nil {
                         Circle().fill(MS.danger).frame(width: 7, height: 7).offset(x: -3, y: 3)
                     }
                 }
@@ -293,10 +295,10 @@ struct MailFilteredRowMenu: View {
     let id: String
 
     var body: some View {
-        Button("Download") { mail.selectedId = id; model.openThread(id) }
-        Button("Download and Track") { mail.selectedId = id; model.trackFiltered(id) }
+        Button("Download") { model.onRow(id) { model.openThread(id) } }
+        Button("Download and Track") { model.onRow(id) { model.trackFiltered(id) } }
         Divider()
-        Button("Make a Gmail Filter for This Sender…") { mail.selectedId = id; model.filterSender() }
+        Button("Make a Gmail Filter for This Sender…") { model.onRow(id) { model.filterSender() } }
     }
 }
 

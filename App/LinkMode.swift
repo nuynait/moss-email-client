@@ -249,6 +249,8 @@ extension AppModel {
         link = nil
         if inMail { find.close() }
         linkResults.close()
+        // The list of every account is back, with the cursor where linking left it.
+        hub.all.chose(mail.selectedId, in: self)
     }
 
     // MARK: subtopic list
@@ -283,7 +285,7 @@ extension AppModel {
             if link != nil { toggleLinkInside(g.gid); return true }
             groupView = nil
             startLink(g.gid)
-        case ("u", false): mail.undo()
+        case ("u", false): undoLast()
         default: return false
         }
         return true

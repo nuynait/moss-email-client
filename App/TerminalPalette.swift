@@ -75,6 +75,7 @@ struct TerminalPaletteOverlay: View {
             Text(on ? "›" : " ").foregroundStyle(Theme.amber).frame(width: 18, alignment: .leading)
             Text(c.title).foregroundStyle(on ? Theme.bright : Theme.text).lineLimit(1)
             if let r = c.row { Text("  " + r.lastFrom).foregroundStyle(Theme.dimmer).lineLimit(1) }
+            if let a = c.account { Text("  "); TerminalAccountName(a).fixedSize() }
             if c.checked { Text("  ✓").foregroundStyle(Theme.green) }
             Spacer(minLength: 12)
             if let s = c.status { Text(s.title).font(Theme.mono(12)).foregroundStyle(StatusStyle.colors(s).fg).padding(.trailing, 12) }

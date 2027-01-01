@@ -110,7 +110,7 @@ struct MailTopicPane: View {
                     model.markTopicRead(gid)
                 }
                 MTMenuDivider()
-                MTMenuItem(title: "Undo", icon: "arrow.uturn.backward", key: "u") { close(); mail.undo() }
+                MTMenuItem(title: "Undo", icon: "arrow.uturn.backward", key: "u") { close(); model.undoLast() }
             }
             Spacer(minLength: 0)
         }
@@ -140,6 +140,7 @@ struct MailTopicPane: View {
                 .lineSpacing(2).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
+                AccountOfPage()
                 if let st = model.tracking.state(gid) { StatusChip(status: st.status) }
                 Text(people(kids)).foregroundStyle(MS.muted).lineLimit(1)
                 Text("· \(messages) message\(messages == 1 ? "" : "s")").foregroundStyle(MS.faint).fixedSize()

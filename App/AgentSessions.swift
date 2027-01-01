@@ -22,7 +22,7 @@ final class AgentSessions: ObservableObject {
     /// Whose sessions these are (DESIGN.md §46); nil while the account is being added.
     private var accountId: String?
     /// Also the ones without an account, from before there were several.
-    private var ownsOthers = false
+    private(set) var ownsOthers = false
 
     func own(_ id: String?, others: Bool) {
         // The setup's session goes on as the new account's.
@@ -112,7 +112,7 @@ final class AgentSessions: ObservableObject {
 
     func reload() {
         guard let store else { return }
-        sessions = store.list().filter { $0.accountId == accountId || ($0.accountId == nil && ownsOthers) }
+        sessions = store.list().filter { $0.accountId == accountId || (($0.accountId == nil || $0.accountId == AgentSessionRecord.everyAccount) && ownsOthers) }
         refreshLive()
     }
 
@@ -248,7 +248,7 @@ final class AgentSessions: ObservableObject {
                                       "-s", record.tmuxSession, "-c", record.workdir, "-x", "160", "-y", "48",
                                       "-e", "AGENT_BROWSER_SOCKET_DIR=" + browser,
                                       "-e", "MOSSMAIL_SESSION_ID=" + record.id,
-                                      "-e", "MOSSMAIL_ACCOUNT=" + (record.accountId ?? ""),
+                                      "-e", "MOSSMAIL_ACCOUNT=" + (record.accountId == AgentSessionRecord.everyAccount ? "" : record.accountId ?? ""),
                                       "-e", "AGENT_BROWSER_SESSION=" + SessionBrowser.sessionName(record),
                                       "/bin/zsh", "-l", "-c", script])
         }

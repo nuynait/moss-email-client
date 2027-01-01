@@ -143,6 +143,7 @@ enum MailAgentLabels {
 }
 
 struct MailSessionCenterView: View {
+    @EnvironmentObject private var all: AllAccounts
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var mail: MailController
     @ObservedObject var sessions: AgentSessions
@@ -150,7 +151,7 @@ struct MailSessionCenterView: View {
     @ObservedObject private var center = MailSessionCenter.shared
 
     var body: some View {
-        let list = model.mailSessionList
+        let list = model.listedSessions
         Group {
             if list.isEmpty {
                 empty.transition(.opacity)
@@ -166,22 +167,22 @@ struct MailSessionCenterView: View {
                 }
             }
         }
-        .animation(MS.spring, value: list.map(\.id))
+        .animation(MS.spring, value: list.map(\.record.id))
         .animation(MS.quick, value: center.selectedId)
         .background(MS.bg)
-        .onAppear { sessions.refreshLive() }
+        .onAppear { model.hub.shown.forEach { $0.mail.sessions.refreshLive() } }
         // A pane keeps its last screen after the agent exits, so the states are polled while the tab shows and
         // the app is in front; coming back to the app checks at once.
         .onReceive(Timer.publish(every: 2, tolerance: 0.5, on: .main, in: .common).autoconnect()) { _ in
-            if NSApp.isActive { sessions.refreshLiveSoon() }
+            if NSApp.isActive { model.hub.shown.forEach { $0.mail.sessions.refreshLiveSoon() } }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            sessions.refreshLive()
+            model.hub.shown.forEach { $0.mail.sessions.refreshLive() }
         }
     }
 
-    private func listPane(_ list: [AgentSessionRecord]) -> some View {
-        let running = list.filter { sessions.isLive($0) }.count
+    private func listPane(_ list: [(model: AppModel, record: AgentSessionRecord)]) -> some View {
+        let running = model.tabCount(7), selected = model.selectedMailSession?.id
         return VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text("Sessions").font(MS.font(17, .bold))
@@ -196,13 +197,13 @@ struct MailSessionCenterView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 2) {
-                        ForEach(list) { r in
-                            MailSessionRow(record: r, title: model.mailSessionTitle(r),
-                                           state: .of(r, sessions: sessions, summaries: summaries),
-                                           selected: r.id == model.selectedMailSession?.id)
+                        ForEach(list, id: \.record.id) { m, r in
+                            MailSessionRow(record: r, title: m.mailSessionTitle(r),
+                                           state: .of(r, sessions: m.mail.sessions, summaries: m.summaries),
+                                           selected: r.id == selected, account: model.hub.inAll ? SessionAccountTag(m, r) : nil)
                                 .id(r.id)
-                                .onTapGesture { if r.id != model.selectedMailSession?.id { model.leavingPane { center.selectedId = r.id } } }
-                                .contextMenu { MailSessionMenu(record: r, sessions: sessions) }
+                                .onTapGesture { if r.id != selected { model.leavingPane { model.onSession(r) } } }
+                                .contextMenu { MailSessionMenu(record: r, sessions: m.mail.sessions).environmentObject(m) }
                         }
                     }
                     .padding(.horizontal, 10).padding(.bottom, 10)
@@ -249,6 +250,7 @@ struct MailSessionRow: View {
     let title: String
     let state: MailSessionState
     let selected: Bool
+    var account: SessionAccountTag?
     @State private var hovering = false
 
     var body: some View {
@@ -263,7 +265,10 @@ struct MailSessionRow: View {
                     .font(MS.small).foregroundStyle(MS.muted).lineLimit(1)
             }
             Spacer(minLength: 6)
-            MailSessionStateChip(state: state)
+            VStack(alignment: .trailing, spacing: 5) {
+                MailSessionStateChip(state: state)
+                if let account { account.fixedSize() }
+            }
         }
         .padding(.horizontal, 12).padding(.vertical, 11)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -283,11 +288,11 @@ struct MailSessionMenu: View {
     @ObservedObject var sessions: AgentSessions
 
     var body: some View {
-        if let t = record.threadId { Button("Open Thread") { model.openThread(t) } }
-        if model.mailSessionDraft(record) != nil { Button("Open Draft") { model.openMailSessionDraft(record) } }
-        if sessions.isLive(record) { Button("Stop") { model.stopMailSession(record) } }
+        if let t = record.threadId { Button("Open Thread") { model.onSession(record) { model.openThread(t) } } }
+        if model.mailSessionDraft(record) != nil { Button("Open Draft") { model.onSession(record) { model.openMailSessionDraft(record) } } }
+        if sessions.isLive(record) { Button("Stop") { model.onSession(record) { model.stopMailSession(record) } } }
         Divider()
-        Button("Delete…") { model.askDeleteMailSession(record) }
+        Button("Delete…") { model.onSession(record) { model.askDeleteMailSession(record) } }
     }
 }
 
@@ -343,6 +348,7 @@ struct MailSessionDetail: View {
         var parts = [MailAgentLabels.line(record), "started \(Format.ago(record.createdAt))"]
         switch record.kind {
         case .thread: parts.append(ThreadGroup.isGroupId(record.threadId ?? "") ? "linked topics" : "this thread's session")
+        case .app where record.accountId == AgentSessionRecord.everyAccount: parts.append("app agent for all accounts")
         case .app: parts.append("app agent")
         case .googleSetup: parts.append("Google client setup")
         case .repair: parts.append("library repair")
@@ -504,27 +510,29 @@ extension AppModel {
     }
 
     func askStopAllMailSessions() {
-        let sessions = mail.sessions
-        let running = sessions.sessions.filter { sessions.isLive($0) }
+        let running = listedSessions.filter { $0.model.mail.sessions.isLive($0.record) }
         guard !running.isEmpty else { mail.notice = "no session is running"; return }
         question = Question(text: "Stop all \(running.count) running session\(running.count == 1 ? "" : "s")?",
                             detail: "the conversations are kept · open one to go on with it",
                             noNotice: "nothing stopped") { [weak self] in
-            for s in running { sessions.stop(s) }
+            for s in running { s.model.mail.sessions.stop(s.record) }
             self?.mail.notice = "stopped \(running.count) session\(running.count == 1 ? "" : "s") · history kept"
         }
     }
 
     /// `c`: an app agent the person talks to in its pane: finds email and helps write (it reads the gmail skill).
     func startMailAppAgent() {
-        let sessions = mail.sessions
+        // In All Accounts it is nobody's: it looks in the account that fits, then in the others. The first account keeps it.
+        let keeper = hub.inAll ? hub.all.models.first(where: \.mail.sessions.ownsOthers) : nil
+        let sessions = (keeper ?? self).mail.sessions
         agentPicker = AgentPicker(title: "New agent session · search your mail, help you write") { [weak self] choice in
             guard let self else { return }
             let skill = AgentSkillInstall.bundled
                 .flatMap { try? String(contentsOf: $0.appendingPathComponent("gmail/SKILL.md"), encoding: .utf8) } ?? ""
             do {
                 let r = try sessions.start(kind: .app, choice: choice, title: "App agent · search and writing help",
-                                           prompt: Self.mailAppAgentPrompt, accountId: self.mail.account?.id,
+                                           prompt: Self.mailAppAgentPrompt + (keeper == nil ? "" : "\n\n" + Self.everyAccountPrompt),
+                                           accountId: keeper == nil ? self.mail.account?.id : AgentSessionRecord.everyAccount,
                                            allowedTools: ["Bash(mossmail:*)"],
                                            files: skill.isEmpty ? [:] : ["gmail-skill.md": skill])
                 MailSessionCenter.shared.selectedId = r.id
@@ -543,14 +551,21 @@ extension AppModel {
     for the person's request.
     """
 
+    static let everyAccountPrompt = """
+    The person has several mail accounts and this session is for all of them. `mossmail accounts` lists them with what \
+    each one is for. For every request, pick the account whose description fits best and look there first (pass \
+    `--account <name>`), then in the other accounts if it isn't there. Always say which account something was found in, \
+    and ask before you write a draft when it isn't clear which account it should go out from.
+    """
+
     /// 7:sessions keys, in both looks. nil: not handled here.
     func handleMailSessionsTab(chars: String, keyCode: UInt16, isReturn: Bool) -> Bool? {
-        let list = mailSessionList
+        let list = listedSessions.map(\.record)
         let center = MailSessionCenter.shared
         let selected = selectedMailSession
         func select(_ id: String?) {
-            guard id != selected?.id else { return }
-            leavingPane { center.selectedId = id }
+            guard id != selected?.id, let r = list.first(where: { $0.id == id }) else { return }
+            leavingPane { self.onSession(r) }
         }
         func move(_ d: Int) {
             guard !list.isEmpty else { return }

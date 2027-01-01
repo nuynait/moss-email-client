@@ -1,3 +1,4 @@
+import Combine
 import MossMailCore
 import SwiftUI
 
@@ -7,16 +8,21 @@ import SwiftUI
 
 /// A thin light running along the top of the list while Gmail is asked for the filtered-out mail on screen.
 struct FilteredGlow: View {
-    @ObservedObject var filtered: FilteredMail
+    /// One for each account of the list.
+    let filtered: [FilteredMail]
     let colors: [Color]
+    @State private var loading = Set<ObjectIdentifier>()
 
     var body: some View {
         ZStack {
-            if filtered.loading { Glow(colors: colors).transition(.opacity) }
+            if !loading.isEmpty { Glow(colors: colors).transition(.opacity) }
         }
         .frame(height: 2)
-        .animation(.easeInOut(duration: 0.25), value: filtered.loading)
+        .animation(.easeInOut(duration: 0.25), value: loading.isEmpty)
         .allowsHitTesting(false)
+        .onReceive(Publishers.MergeMany(filtered.map { f in f.$loading.map { (ObjectIdentifier(f), $0) } })) { id, on in
+            if loading.contains(id) != on { if on { loading.insert(id) } else { loading.remove(id) } }
+        }
     }
 
     /// Core Animation moves it, off the main thread: the list stays as quick as without it.
@@ -61,14 +67,15 @@ struct FilteredGlow: View {
 
 extension View {
     /// Tells the live rows which dates are on screen, and keeps the list where it is when they come in further up.
-    func liveRows(_ filtered: FilteredMail, rows: [ThreadRow], proxy: ScrollViewProxy) -> some View {
+    func liveRows(_ filtered: [FilteredMail], rows: [ListRow], proxy: ScrollViewProxy) -> some View {
         modifier(LiveRows(filtered: filtered, rows: rows, proxy: proxy))
     }
 }
 
 private struct LiveRows: ViewModifier {
-    @ObservedObject var filtered: FilteredMail
-    let rows: [ThreadRow]
+    /// One for each account of the list; the list redraws with them.
+    let filtered: [FilteredMail]
+    let rows: [ListRow]
     let proxy: ScrollViewProxy
     /// Not `@State` values: a scroll must not redraw the list.
     @State private var seen = Seen()
@@ -79,34 +86,37 @@ private struct LiveRows: ViewModifier {
         content
             .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.4) { ids in
                 seen.ids = ids
-                if filtered.on { report() }
+                if on { report() }
             }
-            .onChange(of: filtered.on) { _, on in if on { report() } }
-            .onChange(of: filtered.arrivals) { _, _ in
+            .onChange(of: on) { _, on in if on { report() } }
+            .onChange(of: filtered.reduce(0) { $0 + $1.arrivals }) { _, _ in
                 // Further down the list: the first mail on screen stays the first one.
-                guard !filtered.atTop, let first = seen.ids.first else { return }
+                guard let one = filtered.first(where: \.on), !one.atTop, let first = seen.ids.first else { return }
                 proxy.scrollTo(first, anchor: .top)
             }
     }
 
-    private func report() {
+    private var on: Bool { filtered.contains(where: \.on) }
+
+    private func report() { let (a, b) = dates; for f in filtered where f.on { f.showing(newest: a, oldest: b) } }
+
+    private var dates: (newest: Date?, oldest: Date?) {
         let shown = Set(seen.ids)
         guard let first = rows.firstIndex(where: { shown.contains($0.id) }), let last = rows.lastIndex(where: { shown.contains($0.id) }) else {
             // Nothing known yet: the first screenful.
-            filtered.showing(newest: nil, oldest: rows.count > 15 ? rows[14].lastDate : nil)
-            return
+            return (nil, rows.count > 15 ? rows[14].row.lastDate : nil)
         }
-        filtered.showing(newest: first == 0 ? nil : rows[first].lastDate, oldest: last >= rows.count - 1 ? nil : rows[last].lastDate)
+        return (first == 0 ? nil : rows[first].row.lastDate, last >= rows.count - 1 ? nil : rows[last].row.lastDate)
     }
 }
 
 extension AppModel {
     /// `f` works here: All Mail or a Gmail search, with a filter that has skip download on.
     var canShowFiltered: Bool {
-        guard mail.accountState == .ready, mail.filters.set.gmailQuery != nil, case .tab(let n) = screen else { return false }
+        guard mail.accountState == .ready, hasFilteredMail, case .tab(let n) = screen else { return false }
         return n == 8 ? results.current?.place == .gmail : n == 6 && link == nil && groupView == nil
     }
-    var filteredShown: Bool { currentTab == 8 ? results.showsFiltered : mail.filtered.on }
+    var filteredShown: Bool { currentTab == 8 ? results.showsFiltered : showsFilteredMail }
 
     /// Bare keys in the Mail look's Settings window, for the panes that have them.
     func settingsWindowKey(_ chars: String, isReturn: Bool) -> Bool {
@@ -148,15 +158,16 @@ extension AppModel {
 
 /// `f` in the list's header: whether the filtered-out mail shows.
 struct FilteredHint: View {
-    @ObservedObject var filters: MailFilterCenter
-    @ObservedObject var filtered: FilteredMail
+    @EnvironmentObject private var all: AllAccounts
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var mail: MailController
 
     var body: some View {
-        if filters.set.gmailQuery != nil {
+        if model.hasFilteredMail {
             HStack(spacing: 6) {
                 Text("│").foregroundStyle(Theme.separator)
-                KeyHint("f", label: filtered.on ? "hide filtered-out mail" : "show filtered-out mail")
-                if filtered.on, let p = filtered.problem { Text(p).font(Theme.mono(13)).foregroundStyle(Theme.redSoft).lineLimit(1) }
+                KeyHint("f", label: model.showsFilteredMail ? "hide filtered-out mail" : "show filtered-out mail")
+                if model.showsFilteredMail, let p = model.hub.shown.lazy.compactMap(\.mail.filtered.problem).first { Text(p).font(Theme.mono(13)).foregroundStyle(Theme.redSoft).lineLimit(1) }
             }
         }
     }

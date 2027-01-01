@@ -21,6 +21,8 @@ public final class DemoGmail: GmailAPI, @unchecked Sendable {
     let account: AccountRecord
     /// Seconds each answer takes, about what Gmail needs.
     public var delay: TimeInterval = 0.12
+    /// Archiving and labels work, on this copy only (`-testChanges YES`). Sending never does.
+    public var takesChanges = false
 
     public init?(folder: DataFolder, account: AccountRecord, index: MailIndex) {
         guard let data = FileManager.default.contents(atPath: folder.path + "/" + Self.fileName),
@@ -62,7 +64,10 @@ public final class DemoGmail: GmailAPI, @unchecked Sendable {
     public func profile() async throws -> Gmail.Profile { throw GmailError.network("made-up Gmail") }
     public func labels() async throws -> [Gmail.Label] { file.labels }
     public func filters() async throws -> [Gmail.Filter] { try await pause(); return file.filters }
-    public func createLabel(name: String) async throws -> Gmail.Label { throw GmailError.readOnly }
+    public func createLabel(name: String) async throws -> Gmail.Label {
+        guard takesChanges else { throw GmailError.readOnly }
+        return try JSONDecoder().decode(Gmail.Label.self, from: JSONEncoder().encode(["id": "Label_test_" + name, "name": name]))
+    }
     public func renameLabel(id: String, name: String) async throws -> Gmail.Label { throw GmailError.readOnly }
 
     public func listThreads(query: String?, labelIds: [String], pageToken: String?, maxResults: Int,
@@ -100,7 +105,10 @@ public final class DemoGmail: GmailAPI, @unchecked Sendable {
     }
 
     public func history(startHistoryId: String, pageToken: String?) async throws -> Gmail.HistoryList { throw GmailError.network("made-up Gmail") }
-    public func modifyThread(id: String, add: [String], remove: [String]) async throws { throw GmailError.readOnly }
+    public func modifyThread(id: String, add: [String], remove: [String]) async throws {
+        guard takesChanges else { throw GmailError.readOnly }
+        try await pause()
+    }
     public func attachment(messageId: String, attachmentId: String) async throws -> Data { throw GmailError.notFound }
     public func send(raw: Data, threadId: String?) async throws -> Gmail.MessageRef { throw GmailError.readOnly }
 }

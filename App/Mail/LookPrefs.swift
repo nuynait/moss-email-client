@@ -44,6 +44,8 @@ final class LookPrefs: ObservableObject {
     @Published var trackedByStatus: Bool {
         didSet { defaults.set(trackedByStatus, forKey: Keys.trackedByStatus) }
     }
+    /// The list of 2:tracked is in groups now. Only the Mail look has them.
+    var groupsTracked: Bool { look == .mail && trackedByStatus }
     /// With the list beside the thread, the side without the keys fades a little (Settings → General). It shows only
     /// while `keyboardActive`: with the mouse both sides take clicks, so neither looks inactive.
     @Published var dimInactiveSide: Bool {

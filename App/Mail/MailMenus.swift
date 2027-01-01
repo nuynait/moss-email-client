@@ -228,11 +228,14 @@ final class MailMenuController: NSObject, NSMenuItemValidation {
         }
         m.addItem(.separator())
         if !addedAccounts.isEmpty {
+            m.addItem(command("All Accounts", key: "0", mods: [.command],
+                              MenuCommand(spec: nil, bare: false, applies: { $0.hub.all.isPossible && $0.imagePreview == nil },
+                                          run: { $0.hub.openMainWindow?(); $0.hub.showAll() }, checked: { $0.hub.inAll })))
             for (i, name) in addedAccounts.enumerated() {
                 m.addItem(command(name, key: i < 9 ? "\(i + 1)" : "", mods: [.command],
                                   MenuCommand(spec: nil, bare: false, applies: { $0.hub.stage == .open }, run: { m in
                                       if m.hub.models.indices.contains(i) { m.hub.openMainWindow?(); m.hub.show(m.hub.models[i]) }
-                                  }, checked: { m in m.hub.models.indices.contains(i) && m.hub.models[i] === m })))
+                                  }, checked: { m in !m.hub.inAll && m.hub.models.indices.contains(i) && m.hub.models[i] === m })))
             }
             m.addItem(command("Previous Account", key: "[", mods: [.command, .shift],
                               MenuCommand(spec: nil, bare: false, applies: { $0.hub.stage == .open }, run: { $0.hub.step(-1) })))
@@ -242,8 +245,6 @@ final class MailMenuController: NSObject, NSMenuItemValidation {
             m.addItem(command("Search All Accounts", key: "f", mods: [.command, .shift],
                               MenuCommand(spec: nil, bare: false, applies: { $0.noDialog && $0.mail.accountState == .ready },
                                           run: { $0.hub.openGlobalSearch() })))
-            m.addItem(command("Close Global Search", key: "", mods: [],
-                              MenuCommand(spec: nil, bare: false, applies: { $0.hub.globalOpen }, run: { $0.results.close() })))
             m.addItem(.separator())
         }
         m.addItem(command("Back to the List", key: "", mods: [],
@@ -269,6 +270,8 @@ final class MailMenuController: NSObject, NSMenuItemValidation {
     }
 
     @objc private func runItem(_ sender: NSMenuItem) {
+        // All Accounts: the row under the cursor is the one the menu is about.
+        if model.hub.inAll { model.hub.all.settle() }
         guard let c = sender.representedObject as? MenuCommand, allowed(c) else { return }
         AppLog.info("menu", sender.title)
         if let run = c.run { run(model) } else if let spec = c.spec { MailKeys.press(model, spec) }
@@ -322,7 +325,7 @@ extension AppModel {
     var threadOpen: Bool { if case .thread = screen { return true } else { return false } }
 
     var hasMarked: Bool {
-        if case .tab(let n) = screen, Self.mailbox(forTab: n) != nil, link == nil, groupView == nil { return !mail.marked.isEmpty }
+        if case .tab(let n) = screen, Self.mailbox(forTab: n) != nil, link == nil, groupView == nil { return markedCount > 0 }
         return false
     }
 
@@ -331,7 +334,7 @@ extension AppModel {
         switch screen {
         case .thread(let id, _): return id
         case .tab(let n):
-            guard Self.mailbox(forTab: n) != nil, link == nil, groupView == nil, mail.marked.isEmpty,
+            guard Self.mailbox(forTab: n) != nil, link == nil, groupView == nil, markedCount == 0,
                   let id = mail.selectedId, mail.filteredRow(id) == nil else { return nil }
             return id
         default: return nil
@@ -514,7 +517,7 @@ private struct MailMenuBarAccounts: View {
 
     private func go(_ m: AppModel, _ then: @escaping (AppModel) -> Void) {
         hub.openMainWindow?()
-        hub.show(m) { then(m) }
+        hub.bring(m) { then(m) }
     }
 }
 
@@ -538,7 +541,7 @@ private struct MailAccountsStatus: View {
             .onTapGesture {
                 guard let bad else { hub.models.forEach { $0.mail.retryNow() }; return }
                 hub.openMainWindow?()
-                hub.show(bad)
+                hub.bring(bad)
             }
             .help(bad == nil ? "Fetch now, in every account" : "Show this account")
         }

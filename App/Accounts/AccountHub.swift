@@ -20,7 +20,11 @@ final class AccountHub: ObservableObject {
     @Published private(set) var stage = Stage.closed
     /// In the person's order. Never empty: without an account there is one that is being set up.
     @Published private(set) var models: [AppModel] = []
-    @Published private(set) var current: AppModel!
+    /// The account on screen. In All Accounts: the one of the row under the cursor, or of what is open.
+    @Published var current: AppModel!
+    /// All Accounts is on screen (AllAccounts.swift).
+    @Published var inAll = false
+    private(set) lazy var all = AllAccounts(hub: self)
     /// Taken out of the app, with mail that is still on this Mac.
     @Published private(set) var removed: [AccountRecord] = []
     /// Changes with what the switcher shows of the accounts that aren't on screen.
@@ -30,8 +34,7 @@ final class AccountHub: ObservableObject {
     @Published var sizes: [String: Int64] = [:]
     /// The switcher's menu is open, with this row under the cursor.
     @Published var switcher: Int?
-    /// The global search is open, in every account.
-    @Published var globalOpen = false
+    /// The Search tab of All Accounts.
     private(set) lazy var global = makeGlobal()
     var globalSink = Set<AnyCancellable>()
 
@@ -107,7 +110,12 @@ final class AccountHub: ObservableObject {
         set(next)
         stage = .open
         startRelay()
-        current.mail.loadAccount()
+        if startsInAll, next.count > 1 {
+            next.forEach { $0.mail.loadAccount() }
+            if all.isPossible { enterAll(); return }
+        }
+        startsInAll = false
+        if current.mail.accountState == .unknown { current.mail.loadAccount() }
         // The others a moment later, one after the other: the window comes first.
         for (i, m) in models.filter({ $0 !== current }).enumerated() {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1 + Double(i) * 0.5) { [weak self] in
@@ -126,7 +134,7 @@ final class AccountHub: ObservableObject {
         let first = current == nil || (stage == .updating && current.accountId == nil)
         let m = AppModel(hub: self, accountId: id, first: first)
         m.openMainWindow = { [weak self] in self?.openMainWindow?() }
-        m.isWindowInFront = { [weak self, weak m] in m != nil && self?.current === m && self?.isWindowInFront() ?? false }
+        m.isWindowInFront = { [weak self, weak m] in m != nil && (self?.inAll == true ? m?.placeIsAll == true : self?.current === m) && self?.isWindowInFront() ?? false }
         return m
     }
 
@@ -149,12 +157,16 @@ final class AccountHub: ObservableObject {
         }
         let alive = Set(next.map(ObjectIdentifier.init))
         for k in watching.keys where !alive.contains(k) { watching[k] = nil }
+        all.watch(next)
+        if inAll { all.changed() }
     }
 
     // MARK: which one is on screen
 
     enum Keys {
         static let order = "accountOrder", last = "accountLast", addInSwitcher = "addAccountInSwitcher"
+        /// What `last` says when the app was left in All Accounts.
+        static let allAccounts = "all"
     }
 
     var several: Bool { models.count > 1 }
@@ -162,8 +174,9 @@ final class AccountHub: ObservableObject {
     /// Everything stays as it was left there: the tab, the open email, the draft. Text typed to an agent and not sent is
     /// asked about, as when its pane is left in any other way.
     func show(_ m: AppModel, then: (() -> Void)? = nil) {
-        guard m !== current else { then?(); return }
+        guard m !== current || inAll else { switcher = nil; then?(); return }
         current.leavingPane { [weak self] in
+            self?.leaveAll()
             self?.put(m)
             then?()
         }
@@ -173,18 +186,29 @@ final class AccountHub: ObservableObject {
 
     func step(_ by: Int) {
         guard several, let i = models.firstIndex(where: { $0 === current }) else { return }
-        show(models[(i + by + models.count) % models.count])
+        // All Accounts comes before the first account.
+        let first = all.isPossible ? -1 : 0, count = models.count - first
+        let next = ((inAll ? -1 : i) - first + by + count) % count + first
+        if next < 0 { showAll() } else { show(models[next]) }
     }
 
     /// The account somebody came from; a setup goes back to it.
-    private weak var last: AppModel?
+    weak var last: AppModel?
+    /// The app was left in All Accounts: it starts there.
+    private lazy var startsInAll = UserDefaults.standard.string(forKey: Keys.last) == Keys.allAccounts
+    /// The setup of another account was begun in All Accounts.
+    private var setupFromAll = false
 
     func before(_ m: AppModel) -> AppModel? {
         let ready = models.filter { $0 !== m && !$0.setupUnfinished }
         return ready.first { $0 === last } ?? ready.first
     }
 
-    func leaveSetup(_ m: AppModel) { if m === current, let back = before(m) { show(back) } }
+    func leaveSetup(_ m: AppModel) {
+        guard m === current, !inAll, let back = before(m) else { return }
+        if setupFromAll, all.isPossible { showAll() } else { show(back) }
+        setupFromAll = false
+    }
 
     private func put(_ m: AppModel) {
         switcher = nil
@@ -193,7 +217,8 @@ final class AccountHub: ObservableObject {
         if settings != nil { current.closeSettings() }
         if let old = current { old.leftScreen(); if old !== m { last = old } }
         current = m
-        if let id = m.accountId, UserDefaults.standard.string(forKey: Keys.last) != id { UserDefaults.standard.set(id, forKey: Keys.last) }
+        m.changePlace(toAll: false)
+        if stage == .open, let id = m.accountId { saveLast(id) }
         guard stage == .open else { m.isOnScreen = true; return }
         if m.mail.accountState == .unknown { m.mail.loadAccount() }
         m.cameOnScreen()
@@ -201,6 +226,8 @@ final class AccountHub: ObservableObject {
         MailSettingsWindow.follow(m)
         AppLog.info("account", "\(m.accountId ?? "a new one") on screen")
     }
+
+    func saveLast(_ id: String) { if UserDefaults.standard.string(forKey: Keys.last) != id { UserDefaults.standard.set(id, forKey: Keys.last) } }
 
     /// The accounts' order in the library's settings.
     var order: [String] { UserDefaults.standard.stringArray(forKey: Keys.order) ?? [] }
@@ -229,6 +256,7 @@ final class AccountHub: ObservableObject {
     /// The setup of another account, over the window; the others go on. One that was begun and not finished continues.
     func add() {
         guard stage == .open else { return }
+        setupFromAll = inAll
         if let begun = models.first(where: { $0.accountId == nil }) { show(begun); openMainWindow?(); return }
         let m = make(nil)
         set(models + [m])
@@ -253,7 +281,7 @@ final class AccountHub: ObservableObject {
         next.remove(at: i)
         if next.isEmpty { next = [make(nil)] }
         models = next
-        if m === current { put(next[min(i, next.count - 1)]) }
+        if m === current { leaveAll(); put(next[min(i, next.count - 1)]) }
         if MailSettingsWindow.shown === m { MailSettingsWindow.follow(current) }
         set(next)
         if current.mail.accountState == .unknown { current.mail.loadAccount() }
@@ -265,6 +293,7 @@ final class AccountHub: ObservableObject {
         if let known = model(id), known !== m {
             for s in m.mail.sessions.sessions where s.kind == .googleSetup { m.mail.sessions.delete(s) }
             leave(m)
+            leaveAll()
             put(known)
             known.mail.loadAccount()
             known.mail.notice = "this account is here already · its sign-in is fresh now"
@@ -279,7 +308,7 @@ final class AccountHub: ObservableObject {
     /// Remove Account did its part: the next account comes on screen.
     func wasRemoved(_ m: AppModel) {
         leave(m)
-        if globalOpen, let id = m.accountId { global.forget(id) }
+        if let id = m.accountId { global.forget(id) }
         saveOrder()
         reloadRemoved()
     }
@@ -307,6 +336,8 @@ final class AccountHub: ObservableObject {
         }
         if let r = accountKeys(e, inText: inText, inEditor: inEditor) { return r }
         if let m = asking { return m.handle(e, inText: inText, inEditor: inEditor) }
+        // Another account's row is under the cursor: any key but a further move is for that one.
+        if inAll, all.pending != nil, !AllAccounts.moves(e) { all.settle() }
         return current.handle(e, inText: inText, inEditor: inEditor)
     }
 
@@ -319,6 +350,8 @@ final class AccountHub: ObservableObject {
             show(number: n)
             return true
         }
+        // An open picture has it for its real size.
+        if flags == [.command], chars == "0", current.imagePreview == nil { showAll(); return true }
         if flags == [.command, .shift] {
             switch chars {
             case "[", "{": step(-1); return true

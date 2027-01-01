@@ -1054,7 +1054,7 @@ struct MailSendToast: View {
                 Text(sentDetail(s)).font(MS.small).foregroundStyle(MS.muted).lineLimit(1)
             }
             Spacer(minLength: 8)
-            MButton("View", kind: .link, help: "Open Sent (5)") { hub.show(model) { model.goTab(5) } }
+            MButton("View", kind: .link, help: "Open Sent (5)") { hub.bring(model) { model.goTab(5) } }
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
         .frame(width: 400)

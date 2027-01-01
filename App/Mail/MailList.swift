@@ -7,6 +7,7 @@ import SwiftUI
 struct MailListPane: View {
     /// Redraws when the selection moves (mail.selectedId lives there, not in the mail's own changes).
     @EnvironmentObject private var selection: ListSelection
+    @EnvironmentObject private var all: AllAccounts
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var mail: MailController
     @EnvironmentObject private var look: LookPrefs
@@ -16,7 +17,7 @@ struct MailListPane: View {
 
     var body: some View {
         // Worked out once per drawing: the list folds topics and filters on every read.
-        let visible = mail.visibleRows
+        let visible = model.listed
         VStack(spacing: 0) {
             header(visible)
             if model.link != nil {
@@ -25,36 +26,38 @@ struct MailListPane: View {
                 MailListEmpty()
             } else {
                 rows(visible)
-                    .overlay(alignment: .top) { FilteredGlow(filtered: mail.filtered, colors: [MS.btn.opacity(0), MS.btn, MS.ai, MS.ai.opacity(0)]) }
+                    .overlay(alignment: .top) { FilteredGlow(filtered: model.hub.shown.map(\.mail.filtered), colors: [MS.btn.opacity(0), MS.btn, MS.ai, MS.ai.opacity(0)]) }
             }
         }
         .background(MS.listBg)
         .overlay(alignment: .bottom) {
-            if !mail.marked.isEmpty && model.link == nil {
+            if model.markedCount > 0 && model.link == nil {
                 MailSelectionBar().padding(.bottom, 14).transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(MS.spring, value: mail.marked.isEmpty)
+        .animation(MS.spring, value: model.markedCount == 0)
     }
 
     private var tab: Int { model.currentTab }
-    private var selecting: Bool { look.selecting || !mail.marked.isEmpty }
+    private var selecting: Bool { look.selecting || model.markedCount > 0 }
 
     // MARK: header
 
-    private func header(_ visible: [ThreadRow]) -> some View {
+    private func header(_ visible: [ListRow]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text(title).font(MS.title).lineLimit(1)
                 Text(subtitle(visible)).foregroundStyle(MS.muted).lineLimit(1).contentTransition(.numericText())
                 Spacer(minLength: 4)
-                if showsControls && tab == 6 { MailFilteredToggle(filters: mail.filters, filtered: mail.filtered) }
+                // A topic has emails of one account only: whose are listed here.
+                if model.link != nil, model.hub.inAll { AccountTag(model).fixedSize() }
+                if showsControls && tab == 6 { MailFilteredToggle() }
                 if showsControls {
                     IconButton(icon: "checklist", help: selecting ? "Hide the check boxes (esc)" : "Select topics for an action on many (x)",
                                on: selecting) {
                         withAnimation(MS.spring) {
                             look.selecting = !selecting
-                            if !look.selecting { mail.marked = [] }
+                            if !look.selecting { model.clearMarks() }
                         }
                     }
                 }
@@ -73,8 +76,8 @@ struct MailListPane: View {
                     Spacer()
                 }
             }
-            if mail.progress.phase == .priority || mail.progress.phase == .backfill {
-                MailSyncLine()
+            if let m = model.hub.shown.first(where: { $0.mail.progress.phase == .priority || $0.mail.progress.phase == .backfill }) {
+                MailSyncLine(progress: m.mail.progress, account: model.hub.inAll ? m.accountTitle : nil)
             }
         }
         .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 8)
@@ -89,35 +92,37 @@ struct MailListPane: View {
         return MailTabs.titles[tab - 1]
     }
 
-    private func subtitle(_ visible: [ThreadRow]) -> String {
+    private func subtitle(_ visible: [ListRow]) -> String {
         if model.link != nil { return "" }
-        let live = mail.filtered.on ? visible.count { $0.origin == .filtered } : 0, n = visible.count - live
+        let live = model.showsFilteredMail ? visible.count { $0.row.origin == .filtered } : 0, n = visible.count - live
         var s = "\(n) topic\(n == 1 ? "" : "s")"
         if live > 0, wide { s += " · \(live) only in Gmail" }
-        if !mail.pendingIds.isEmpty { s += " · \(mail.pendingIds.count) waiting for Gmail" }
+        let waiting = model.hub.shown.reduce(0) { $0 + $1.mail.pendingIds.count }
+        if waiting > 0 { s += " · \(waiting) waiting for Gmail" }
         return s
     }
 
     // MARK: rows
 
     /// Groups of rows: by status on 3:waiting, on 2:tracked when asked; one plain group otherwise.
-    private func groups(_ rows: [ThreadRow]) -> [(title: String?, rows: [ThreadRow])] {
+    private func groups(_ rows: [ListRow]) -> [(title: String?, rows: [ListRow])] {
         let byStatus = tab == 3 || (tab == 2 && look.trackedByStatus)
         guard byStatus else { return [(nil, rows)] }
-        var buckets: [TrackStatus: [ThreadRow]] = [:]
-        var rest: [ThreadRow] = []
+        var buckets: [TrackStatus: [ListRow]] = [:]
+        var rest: [ListRow] = []
         for r in rows {
-            if let s = model.tracking.state(r.id)?.status { buckets[s, default: []].append(r) } else { rest.append(r) }
+            if let s = r.model.tracking.state(r.row.id)?.status { buckets[s, default: []].append(r) } else { rest.append(r) }
         }
-        var out: [(String?, [ThreadRow])] = MailStatus.order.compactMap { s in
+        var out: [(String?, [ListRow])] = MailStatus.order.compactMap { s in
             buckets[s].map { (tab == 3 && s == .followUp ? "Needs a follow-up" : MailStatus.label(s), $0) }
         }
         if !rest.isEmpty { out.append(("Tracked", rest)) }
         return out
     }
 
-    private func rows(_ visible: [ThreadRow]) -> some View {
-        ScrollViewReader { proxy in
+    private func rows(_ visible: [ListRow]) -> some View {
+        let selecting = selecting, open = openId, cursor = model.cursorId
+        return ScrollViewReader { proxy in
             ScrollView {
                 // One flat list of headers and rows, each with its own id: a row that moves to another section
                 // (2:tracked by status, 3:waiting) is the same view and updates, rather than a stale copy kept by
@@ -128,23 +133,23 @@ struct MailListPane: View {
                         case .header(let title, let count):
                             MSectionLabel(text: title, count: count)
                         case .row(let row):
-                            rowView(row)
+                            rowView(row, selecting: selecting, open: open, cursor: cursor)
                                 .transition(.asymmetric(insertion: .opacity, removal: .move(edge: .leading).combined(with: .opacity)))
                         }
                     }
                 }
-                .padding(.horizontal, 10).padding(.bottom, mail.marked.isEmpty ? 16 : 80)
+                .padding(.horizontal, 10).padding(.bottom, model.markedCount == 0 ? 16 : 80)
                 .frame(maxWidth: wide ? 980 : .infinity)
                 .frame(maxWidth: .infinity)
                 .scrollTargetLayout()
                 .animation(MS.spring, value: visible.map(\.id))
             }
-            .liveRows(mail.filtered, rows: visible, proxy: proxy)
-            .onChange(of: mail.selectedId) { _, id in
+            .liveRows(model.hub.shown.map(\.mail.filtered), rows: visible, proxy: proxy)
+            .onChange(of: cursor) { _, id in
                 if let id { withAnimation(MS.quick) { proxy.scrollTo(id) } }
             }
             .onChange(of: model.scrollCommand) { _, cmd in
-                guard let id = mail.selectedId else { return }
+                guard let id = model.cursorId else { return }
                 let anchor: UnitPoint = cmd.place == .top ? .top : (cmd.place == .bottom ? .bottom : .center)
                 withAnimation(MS.quick) { proxy.scrollTo(id, anchor: anchor) }
             }
@@ -153,7 +158,7 @@ struct MailListPane: View {
 
     private enum ListItem: Identifiable {
         case header(String, Int)
-        case row(ThreadRow)
+        case row(ListRow)
         var id: String {
             switch self {
             case .header(let title, _): return "§" + title
@@ -162,7 +167,7 @@ struct MailListPane: View {
         }
     }
 
-    private func items(_ visible: [ThreadRow]) -> [ListItem] {
+    private func items(_ visible: [ListRow]) -> [ListItem] {
         var out: [ListItem] = []
         var seen = Set<String>()
         for g in groups(visible) {
@@ -172,12 +177,14 @@ struct MailListPane: View {
         return out
     }
 
-    private func rowView(_ row: ThreadRow) -> some View {
+    private func rowView(_ r: ListRow, selecting: Bool, open openId: String?, cursor: String?) -> some View {
+        // The row's own account, which in All Accounts can be another one than that of the row under the cursor.
+        let model = r.model, mail = r.model.mail, row = r.row
         let tracked = mail.isTracked(row)
-        let open = openId == row.id
+        let open = openId == r.id
         return MailRow(row: row,
-                       selected: open || (openId == nil && row.id == mail.selectedId),
-                       keyCursor: openId != nil && row.id == mail.selectedId && !open,
+                       selected: open || (openId == nil && r.id == cursor),
+                       keyCursor: openId != nil && r.id == cursor && !open,
                        me: mail.account?.email ?? "",
                        tracked: tracked,
                        pending: mail.pendingIds.contains(row.id),
@@ -190,9 +197,8 @@ struct MailListPane: View {
                        marked: mail.marked.contains(row.id),
                        restored: mail.justRestored == row.id,
                        wide: wide,
-                       find: found.row(row.id, current: row.id == mail.selectedId)) { [mail] in
-                if mail.marked.contains(row.id) { mail.marked.remove(row.id) } else { mail.marked.insert(row.id) }
-            }
+                       find: found.row(r.id, current: r.id == cursor),
+                       account: model.hub.inAll ? AccountTag(model) : nil) { model.toggleMark(r) }
             .opacity(mail.leaving.contains(row.id) || mail.returning.contains(row.id) ? 0 : 1)
             .offset(x: mail.leaving.contains(row.id) || mail.returning.contains(row.id) ? -60 : 0)
             .onTapGesture {
@@ -200,14 +206,17 @@ struct MailListPane: View {
                 // Only in Gmail: a click shows what it is, the Download button (or ↩) brings it here.
                 if row.origin != .filtered { model.openThread(row.id) }
             }
-            .contextMenu { if row.origin == .filtered { MailFilteredRowMenu(id: row.id) } else { MailRowMenu(id: row.id) } }
+            .contextMenu {
+                Group { if row.origin == .filtered { MailFilteredRowMenu(id: row.id) } else { MailRowMenu(id: row.id) } }
+                    .environmentObject(model).environmentObject(mail)
+            }
     }
 
     /// The thread open beside the list, if any.
     private var openId: String? {
         switch model.screen {
-        case .thread(let id, _): return id
-        default: return model.groupView?.gid
+        case .thread(let id, _): return model.hub.inAll ? model.rowKey(id) : id
+        default: return model.groupView.map { model.hub.inAll ? model.rowKey($0.gid) : $0.gid }
         }
     }
 }
@@ -231,6 +240,8 @@ struct MailRow: View {
     var wide = false
     /// The search on this page: the row's words are marked.
     var find: RowFind?
+    /// All Accounts: whose it is.
+    var account: AccountTag?
     /// Linking: only in Gmail; and where a result is.
     var far: LinkItem.Far?
     var place: String?
@@ -275,7 +286,14 @@ struct MailRow: View {
                 }
                 line2(marks)
                 if let find, find.inside > 0 { InsidePill(count: find.inside, current: find.current && !find.shows(texts), what: groupCount == nil ? "the email" : "the emails") }
-                chips.padding(.top, 2)
+                HStack(spacing: 8) {
+                    chips
+                    if let account {
+                        Spacer(minLength: 0)
+                        account.frame(maxWidth: 130, alignment: .trailing).fixedSize(horizontal: true, vertical: false).layoutPriority(1)
+                    }
+                }
+                .padding(.top, 2)
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 11)
@@ -435,30 +453,30 @@ struct MailRowMenu: View {
         let group = ThreadGroup.isGroupId(id)
         let tracked = model.isTracked(id)
         let unread = mail.anyRow(id)?.unread ?? false
-        Button("Open") { mail.selectedId = id; model.openThread(id) }
+        Button("Open") { model.onRow(id) { model.openThread(id) } }
         if !group, let m = model.latestMessage(id) {
             Divider()
-            Button("Reply") { model.answer(m, all: false) }
-            Button("Reply All") { model.answer(m, all: true) }
-            Button("Forward") { model.answer(m, all: false, forward: true) }
+            Button("Reply") { model.onRow(id) { model.answer(m, all: false) } }
+            Button("Reply All") { model.onRow(id) { model.answer(m, all: true) } }
+            Button("Forward") { model.onRow(id) { model.answer(m, all: false, forward: true) } }
         }
         Divider()
-        Button("Archive") { mail.selectedId = id; model.archiveTracked(id) }
+        Button("Archive") { model.onRow(id) { model.archiveTracked(id) } }
         Button(tracked ? "Untrack" : "Track") { model.toggleTracked(id) }
         if tracked {
-            Button("Change Status…") { model.openStatusPicker(id) }
-            Button("Defer…") { model.openDeferPicker(id) }
+            Button("Change Status…") { model.onRow(id) { model.openStatusPicker(id) } }
+            Button("Defer…") { model.onRow(id) { model.openDeferPicker(id) } }
         }
         Divider()
-        Button("Summarize") { model.summarize(id) }
-        Button("Link Related Topics…") { mail.selectedId = id; model.startLink(id) }
+        Button("Summarize") { model.onRow(id) { model.summarize(id) } }
+        Button("Link Related Topics…") { model.onRow(id) { model.startLink(id) } }
         Button(mail.marked.contains(id) ? "Unselect" : "Select") {
             if mail.marked.contains(id) { mail.marked.remove(id) } else { mail.marked.insert(id) }
         }
         if !group {
             Divider()
             Button(unread ? "Mark as Read" : "Mark as Unread") { mail.setUnread(!unread, id) }
-            Button("Make a Gmail Filter for This Sender…") { mail.selectedId = id; model.filterSender() }
+            Button("Make a Gmail Filter for This Sender…") { model.onRow(id) { model.filterSender() } }
         }
     }
 }
@@ -480,18 +498,16 @@ struct MailSelectionBar: View {
 
     private func bar(words: Bool) -> some View {
         HStack(spacing: 6) {
-            Text(words ? "\(mail.marked.count) selected" : "\(mail.marked.count)").font(MS.font(13, .semibold)).padding(.horizontal, 6)
+            Text(words ? "\(model.markedCount) selected" : "\(model.markedCount)").font(MS.font(13, .semibold)).padding(.horizontal, 6)
                 .contentTransition(.numericText())
-                .help("\(mail.marked.count) selected")
+                .help("\(model.markedCount) selected")
             MButton(words ? "Summarize" : "", icon: "sparkle", help: "Summarize each selected topic (⇧S)") { model.summarizeMarked() }
             MButton(words ? "Link" : "", icon: "link", help: "Link the selected topics into one topic (l)") { model.linkMarked() }
             MButton(words ? "Archive" : "", icon: "archivebox", help: "Archive the selected topics (e)") { model.archiveMarked() }
-            MButton(words ? "Mark Read" : "", icon: "envelope.open", help: "Mark the selected topics read (⇧I)") {
-                for id in mail.marked { mail.setUnread(false, id) }
-            }
+            MButton(words ? "Mark Read" : "", icon: "envelope.open", help: "Mark the selected topics read (⇧I)") { model.markRead() }
             Rectangle().fill(MS.line2).frame(width: 1, height: 18)
             IconButton(icon: "xmark", help: "Clear the selection (esc)") {
-                withAnimation(MS.spring) { mail.marked = []; look.selecting = false }
+                withAnimation(MS.spring) { model.clearMarks(); look.selecting = false }
             }
         }
         .padding(6)
@@ -501,13 +517,20 @@ struct MailSelectionBar: View {
 
 /// "Downloading your mail · 120 / 340" under the list title during the first sync and backfill.
 struct MailSyncLine: View {
-    @EnvironmentObject private var mail: MailController
+    let progress: SyncProgress
+    /// In All Accounts: whose mail it is.
+    var account: String?
+
+    private var label: String {
+        let what = progress.phase == .priority ? "the inbox and tracked topics" : "the last 90 days"
+        return account.map { "\($0): downloading \(what)" } ?? "Downloading \(what)"
+    }
 
     var body: some View {
-        let p = mail.progress
+        let p = progress
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Text(p.phase == .priority ? "Downloading your inbox and tracked topics" : "Downloading the last 90 days")
+                Text(label).lineLimit(1)
                 Spacer()
                 if p.total > 0 { Text("\(p.done) of \(p.total)").monospacedDigit() }
             }
@@ -526,7 +549,7 @@ struct MailListEmpty: View {
     var body: some View {
         VStack(spacing: 12) {
             Spacer()
-            if mail.progress.phase == .priority || (mail.accountState == .ready && mail.lastFetchAt == nil) {
+            if model.hub.shown.contains(where: { $0.mail.progress.phase == .priority || ($0.mail.accountState == .ready && $0.mail.lastFetchAt == nil) }) {
                 ProgressView().controlSize(.regular)
                 Text("Downloading your mail…").font(MS.font(15, .semibold))
             } else {
@@ -651,8 +674,8 @@ struct MailComingUp: View {
     @EnvironmentObject private var mail: MailController
 
     var body: some View {
-        let items = mail.visibleRows.compactMap { r -> (ThreadRow, Date, Bool)? in
-            guard let st = model.tracking.state(r.id) else { return nil }
+        let items = model.listed.compactMap { r -> (ListRow, Date, Bool)? in
+            guard let st = r.model.tracking.state(r.row.id) else { return nil }
             if let d = st.deferredUntil, !st.setByHand { return (r, d, true) }
             return st.followUpAt.map { (r, $0, false) }
         }.sorted { $0.1 < $1.1 }
@@ -665,10 +688,10 @@ struct MailComingUp: View {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text(Format.full(date)).font(MS.small).foregroundStyle(date < Date() ? MS.danger : MS.muted)
                         .frame(width: 120, alignment: .leading)
-                    Text((deferred ? "Deferred · " : "Follow up · ") + row.subject).lineLimit(1)
+                    Text((deferred ? "Deferred · " : "Follow up · ") + row.row.subject).lineLimit(1)
                 }
                 .contentShape(Rectangle())
-                .onTapGesture { mail.selectedId = row.id }
+                .onTapGesture { row.model.mail.selectedId = row.row.id }
                 Divider()
             }
             Text("The reply window is set in Settings → General.").font(MS.small).foregroundStyle(MS.muted)

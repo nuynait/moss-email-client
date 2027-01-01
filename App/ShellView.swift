@@ -3,6 +3,8 @@ import SwiftUI
 
 /// The window: tab bar, the current screen, and the bottom bar (style C).
 struct ShellView: View {
+    /// In All Accounts: what the accounts that aren't under the cursor have to say.
+    @EnvironmentObject private var all: AllAccounts
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var folder: DataFolderMonitor
     @EnvironmentObject private var mail: MailController
@@ -15,12 +17,12 @@ struct ShellView: View {
                 // A bar under it reaches up into the title bar area with its background.
                 .zIndex(1)
             SendingBars()
-            if folder.state.isReady && mail.accountState == .ready && mail.showsBanner { StalledBanner() }
+            if folder.state.isReady { ForEach(model.banners) { StalledBanner(model: $0, mail: $0.mail) } }
             TerminalUpdateNote(update: model.hub.update)
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if let q = model.question { QuestionBar(question: q) }
-            if let notice = mail.notice { NoticeLine(text: notice) }
+            if let notice = model.shownNotice { NoticeLine(text: notice) }
             BottomBar()
         }
         .background(Theme.background)
@@ -105,7 +107,7 @@ struct ShellView: View {
 }
 
 struct NoticeLine: View {
-    @EnvironmentObject private var mail: MailController
+    @EnvironmentObject private var model: AppModel
     let text: String
 
     var body: some View {
@@ -119,7 +121,7 @@ struct NoticeLine: View {
         .background(Theme.panel)
         .task(id: text) {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
-            if mail.notice == text { mail.notice = nil }
+            model.clearNotice(text)
         }
     }
 }
@@ -139,6 +141,8 @@ private struct UpdateReady: View {
 }
 
 struct TopBar: View {
+    @EnvironmentObject private var hub: AccountHub
+    @EnvironmentObject private var all: AllAccounts
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var folder: DataFolderMonitor
     @EnvironmentObject private var mail: MailController
@@ -177,57 +181,112 @@ struct TopBar: View {
 
     private func tabCount(_ n: Int) -> Int? {
         guard mail.accountState == .ready else { return nil }
+        let c = model.tabCount(n)
         switch n {
-        case 1: return mail.inboxTopics
-        case 2: return model.tracking.openCount
-        case 3: return model.tracking.followUpCount == 0 ? nil : model.tracking.followUpCount
-        case 4: return model.draftList.isEmpty ? nil : model.draftList.count
+        case 1, 2: return c
+        case 3, 4: return c == 0 ? nil : c
         default: return nil
         }
     }
 
-    @ViewBuilder private var status: some View {
-        HStack(spacing: 6) {
-            switch mail.accountState {
-            case .ready:
-                Text(mail.account?.email ?? "").foregroundStyle(Theme.dim).truncationMode(.middle).layoutPriority(-2)
-                if mail.devReadOnly, UserDefaults.standard.integer(forKey: "uiShotScale") == 0 { Text("read-only dev").foregroundStyle(Theme.amber) }
-                Text("│").foregroundStyle(Theme.separator)
-                if folder.state.isReady { FetchStatus() } else { Text("sync stopped").foregroundStyle(Theme.redSoft) }
-                AgentUsageMeter(access: model.agentAccess)
-            case .signingIn:
-                Text("signing in…").foregroundStyle(Theme.amber)
-            case .filtersStep:
-                Text(mail.account?.email ?? "").foregroundStyle(Theme.dim)
-                Text("│").foregroundStyle(Theme.separator)
-                Text("first sync waits for ↩").foregroundStyle(Theme.amber)
-            case .storageFailed(_, let inaccessible):
-                Text(inaccessible ? "library not accessible" : "index failed").foregroundStyle(Theme.redSoft)
-                Text("│").foregroundStyle(Theme.separator)
-                Text("sync stopped").foregroundStyle(Theme.redSoft)
-            default:
-                Text("not signed in").foregroundStyle(Theme.faint)
-                if !folder.state.isReady {
+    /// As much as there is room for: a part that doesn't fit is left out, not cut to a few letters.
+    private var status: some View {
+        FittingRow(spacing: 6) {
+            if case .ready = mail.accountState {
+                HStack(spacing: 6) {
+                    Text(hub.inAll ? "\(all.models.count) accounts" : mail.account?.email ?? "").foregroundStyle(Theme.dim)
                     Text("│").foregroundStyle(Theme.separator)
-                    Text("sync stopped").foregroundStyle(Theme.redSoft)
                 }
+                .leavesFirst(3)
             }
-            Text("│").foregroundStyle(Theme.separator)
-            Text(AppModel.tildePath(folder.path)).foregroundStyle(Theme.dim)
+            HStack(spacing: 6) { state; Text("│").foregroundStyle(Theme.separator) }.leavesFirst(1)
+            Text(AppModel.tildePath(folder.path)).foregroundStyle(Theme.dim).leavesFirst(2)
             Text(folder.state.isReady ? "ok" : "missing")
                 .font(Theme.mono(13, .semibold))
                 .foregroundStyle(folder.state.isReady ? Theme.green : Theme.red)
         }
     }
+
+    @ViewBuilder private var state: some View {
+        switch mail.accountState {
+        case .ready:
+            if mail.devReadOnly, UserDefaults.standard.integer(forKey: "uiShotScale") == 0 { Text("read-only dev").foregroundStyle(Theme.amber) }
+            if folder.state.isReady { FetchStatus() } else { Text("sync stopped").foregroundStyle(Theme.redSoft) }
+            AgentUsageMeter(access: model.agentAccess)
+        case .signingIn:
+            Text("signing in…").foregroundStyle(Theme.amber)
+        case .filtersStep:
+            Text(mail.account?.email ?? "").foregroundStyle(Theme.dim)
+            Text("│").foregroundStyle(Theme.separator)
+            Text("first sync waits for ↩").foregroundStyle(Theme.amber)
+        case .storageFailed(_, let inaccessible):
+            Text(inaccessible ? "library not accessible" : "index failed").foregroundStyle(Theme.redSoft)
+            Text("│").foregroundStyle(Theme.separator)
+            Text("sync stopped").foregroundStyle(Theme.redSoft)
+        default:
+            Text("not signed in").foregroundStyle(Theme.faint)
+            if !folder.state.isReady {
+                Text("│").foregroundStyle(Theme.separator)
+                Text("sync stopped").foregroundStyle(Theme.redSoft)
+            }
+        }
+    }
+}
+
+/// Parts in a row, each in full: where there isn't room for all, the ones that `leavesFirst` ranks highest are left out.
+struct FittingRow: Layout {
+    let spacing: CGFloat
+
+    struct Rank: LayoutValueKey { static let defaultValue = 0 }
+
+    private func fit(_ subviews: Subviews, _ width: CGFloat) -> (sizes: [CGSize], shown: [Bool], width: CGFloat) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        var shown = Array(repeating: true, count: sizes.count)
+        func total() -> CGFloat {
+            let on = sizes.indices.filter { shown[$0] }
+            return on.reduce(0) { $0 + sizes[$1].width } + spacing * CGFloat(max(0, on.count - 1))
+        }
+        var used = total()
+        for i in subviews.indices.sorted(by: { subviews[$0][Rank.self] > subviews[$1][Rank.self] }) where used > width {
+            shown[i] = false
+            used = total()
+        }
+        return (sizes, shown, used)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
+        let f = fit(subviews, proposal.width ?? .infinity)
+        return CGSize(width: f.width, height: f.sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
+        let f = fit(subviews, bounds.width + 0.5)
+        var x = bounds.minX
+        for (i, v) in subviews.enumerated() {
+            // Left out: outside the window.
+            v.place(at: CGPoint(x: f.shown[i] ? x : bounds.maxX + 4000, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(f.sizes[i]))
+            if f.shown[i] { x += f.sizes[i].width + spacing }
+        }
+    }
+}
+
+extension View {
+    /// How early this part of a `FittingRow` goes when there isn't room: the highest first.
+    func leavesFirst(_ rank: Int) -> some View { layoutValue(key: FittingRow.Rank.self, value: rank) }
 }
 
 /// "fetched 6 s ago · next 0:14", live while the window is open (DESIGN.md §23.11).
 struct FetchStatus: View {
-    @EnvironmentObject private var mail: MailController
+    @EnvironmentObject private var all: AllAccounts
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var own: MailController
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            // In All Accounts: the one that needs a look, by its name.
+            let (one, named) = model.fetchFocus(now: ctx.date), mail = one.mail
             HStack(spacing: 6) {
+                if named { TerminalAccountName(one) }
                 if mail.signInEnded {
                     Text("signed out by Google").foregroundStyle(Theme.red)
                 } else if mail.isStalled, let since = mail.stalledSince {
@@ -310,6 +369,7 @@ struct AskingHints: View {
 }
 
 struct BottomBar: View {
+    @EnvironmentObject private var all: AllAccounts
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var hub: AccountHub
     @EnvironmentObject private var mail: MailController
@@ -321,8 +381,8 @@ struct BottomBar: View {
             HintRow(spacing: 14) { hints }.clipped()
             Spacer(minLength: 0)
             Text("sessions").font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
-            let live = mail.sessions.sessions.filter(mail.sessions.isLive).count
-            let writing = model.summaries.jobs.values.filter { $0.phase == .writing }.count
+            let live = model.tabCount(7)
+            let writing = hub.shown.reduce(0) { $0 + $1.summaries.jobs.values.count { $0.phase == .writing } }
             Text(live > 0 ? "● \(live)" : "○ 0").font(Theme.mono(12.5)).foregroundStyle(live > 0 ? Theme.green : Theme.faint)
             if writing > 0 {
                 HStack(spacing: 4) { Spinner(); Text("\(writing) summariz\(writing == 1 ? "ing" : "ing")") }
@@ -414,8 +474,8 @@ struct BottomBar: View {
     private var isSettings: Bool { if case .settings = model.screen { return true }; return false }
 
     @ViewBuilder private var readyHints: some View {
-        if mail.showsBanner {
-            KeyHint("⌘R", label: mail.signInEnded ? "sign in again" : "retry now"); KeyHint("esc", label: "hide banner")
+        if let m = model.banners.first {
+            KeyHint("⌘R", label: m.mail.signInEnded ? "sign in again" : "retry now"); KeyHint("esc", label: "hide banner")
         }
         if model.send.canUndo, !isDraft {
             KeyHint("u", label: "undo send → draft"); KeyHint("⌘⇧↩", label: "send now")
@@ -458,8 +518,8 @@ struct BottomBar: View {
         case .tab(let n) where AppModel.mailbox(forTab: n) != nil && model.link != nil:
             TerminalLinkHints(find: model.find, results: model.linkResults)
         case .tab(let n) where AppModel.mailbox(forTab: n) != nil:
-            if !mail.marked.isEmpty {
-                Text("\(mail.marked.count) SELECTED").font(Theme.mono(11.5, .semibold)).foregroundStyle(Color(hex: 0x1A1408))
+            if model.markedCount > 0 {
+                Text("\(model.markedCount) SELECTED").font(Theme.mono(11.5, .semibold)).foregroundStyle(Color(hex: 0x1A1408))
                     .padding(.horizontal, 6).padding(.vertical, 2).background(Theme.amber)
                 KeyHint("x", label: "select · unselect"); KeyHint("⇧S", label: "summarize all"); KeyHint("l", label: "link all")
                 KeyHint("e", label: "archive all"); KeyHint("u", label: "undo"); KeyHint("j", "k", label: "move")
@@ -475,6 +535,7 @@ struct BottomBar: View {
                 KeyHint("L", label: "track"); KeyHint("t", label: "status"); KeyHint("d", label: "defer"); KeyHint("x", label: "select")
                 KeyHint("⇧S", label: "summarize"); KeyHint("l", label: "link related"); KeyHint("/", label: "search")
                 if n == 9 { KeyHint("v", label: "done · cancelled") }
+                if hub.all.isPossible { KeyHint("⌘0", label: "all accounts"); KeyHint("⌘1", "⌘\(min(9, hub.models.count))", label: "one account") }
             }
         case .tab(7):
             KeyHint("j", "k", label: "session"); KeyHint("↩", label: "thread"); KeyHint("t", label: "terminal"); KeyHint("i", label: "tell the agent")

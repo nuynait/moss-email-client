@@ -107,9 +107,9 @@ final class StatusPicker: ObservableObject {
     @Published var row: Int
 
     /// `e` with marked rows (DESIGN.md §35): the list rows archived together; the choice goes to every tracked one.
-    let batch: [String]
+    let batch: [MarkedPart]
 
-    init(threadId: String, subject: String, state: TrackingState?, archiving: Bool = false, batch: [String] = []) {
+    init(threadId: String, subject: String, state: TrackingState?, archiving: Bool = false, batch: [MarkedPart] = []) {
         self.batch = batch
         self.threadId = threadId
         self.subject = subject

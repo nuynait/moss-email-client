@@ -308,7 +308,7 @@ extension AppModel {
                 guard let self else { return }
                 LibraryKeeper.shared.save()
                 for m in self.hub.models {
-                    _ = await m.compose?.save()
+                    for c in m.openDrafts { _ = await c.save() }
                     await m.mail.pauseFetching()
                 }
             }

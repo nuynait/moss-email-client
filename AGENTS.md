@@ -81,11 +81,13 @@ The mainline is `master`. Use Conventional Commits (`feat:`, `fix:`, `docs:`,
 4. **Every feature is reachable from the keyboard**, and `?` shows the cheat
    sheet on every screen. A new feature without a key binding and a cheat-sheet
    entry is not done.
-5. **Several accounts** (DESIGN.md §46). Every stored record is keyed by account
+5. **Several accounts** (DESIGN.md §46, §48). Every stored record is keyed by account
    id and every path sits under `accounts/<account-id>/`. Never write
    account-less global mail state, and never assume the account on screen: a
    notification, a send or an agent's request belongs to the account it is about.
-   Test with two accounts (`demo-mailbox <folder> --two`), in both looks.
+   Test with two accounts (`demo-mailbox <folder> --two`), one at a time and in
+   All Accounts (⌘0), in both looks. In All Accounts `hub.current` is the account
+   of the row under the cursor; what lists several rows reads `model.listed`.
 6. **App-owned sessions leave no history behind** when the user archives them.
 7. **A change in what the library stores needs a migration step.** Old libraries
    and backups are opened by new versions. Read DESIGN.md §45 before you rename,

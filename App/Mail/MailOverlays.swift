@@ -347,7 +347,7 @@ struct MailArchiveAsk: View {
     var body: some View {
         let batch = picker.batch
         VStack(alignment: .leading, spacing: 0) {
-            Text(batch.isEmpty ? "Archive “\(picker.subject)”?" : "Archive \(batch.count) conversations?")
+            Text(batch.isEmpty ? "Archive “\(picker.subject)”?" : "Archive \(batch.total) conversation\(batch.total == 1 ? "" : "s")?")
                 .font(MS.title).foregroundStyle(MS.ink).lineLimit(2)
             Text(detail)
                 .font(MS.body).foregroundStyle(MS.muted).lineSpacing(2)

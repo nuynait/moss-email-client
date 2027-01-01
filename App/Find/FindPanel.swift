@@ -228,7 +228,8 @@ struct MailSearchBox: View {
         Button { ActivityLog.click("Search"); if find.isOpen { find.focus() } else { model.openFind() } } label: {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").font(MS.font(12, .medium))
-                Text(title).lineLimit(1)
+                // A narrow window keeps the word, not a cut-off name.
+                ViewThatFits(in: .horizontal) { Text(title).fixedSize(); Text("Search").fixedSize() }
                 Spacer(minLength: 0)
                 Kbd("/").opacity(0.8)
             }

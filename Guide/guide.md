@@ -110,7 +110,8 @@ The tabs across the top are your mailboxes. Everything works with the mouse, and
 | `u` | undo |
 | `⌘F` or `/` | find on this page; `tab` searches all your mail |
 | `1` to `9` | go to a tab |
-| `⌘1` to `⌘9` | go to an account |
+| `⌘0` | all accounts in one list |
+| `⌘1` to `⌘9` | go to one account |
 | `⌘⇧F` | search all accounts |
 | `⌘K` | find any command by name |
 | `?` | all keys, with a search and a key look-up |
@@ -126,15 +127,17 @@ The tabs across the top are your mailboxes. Everything works with the mouse, and
 
 ## Accounts
 
-MOSS Mail can hold as many Gmail and Google Workspace accounts as you like. You see one at a time. The others keep getting their mail, and their agents keep working.
+MOSS Mail can hold as many Gmail and Google Workspace accounts as you like. You see one at a time, or all of them in one list. The others keep getting their mail, and their agents keep working.
 
 **Add one**: click the account's name at the top left and choose **Add Account…**, or go to Settings → Accounts. The setup is shorter than the first time. You can finish it later and keep using your other accounts. With personal Gmail, every account needs its own Google client, made while you are signed in to that account.
 
 **Switch**: click the account's name, or press `⌘1` to `⌘9`, or `⌘⇧[` and `⌘⇧]` for the one before and after. The number beside the name is how many tracked topics in your *other* accounts need you.
 
-**Search all accounts** with `⌘⇧F`. `↩` looks at the mail on this Mac, `⇧↩` asks Gmail. The results are listed by account, and `v` shows one account only. Opening a result takes you to its account; `esc` brings you back to the search. **Global Search** stays in the title bar of every account until you close it with ✕.
+**All Accounts** (`⌘0`, or the first row under the account's name) mixes the mail of all your accounts, newest first. Every row shows its account, and everything works as in one account: a reply goes out from the account the mail came to, and you can select mail of several accounts and archive it together. Only linking topics stays inside one account.
 
-**Sending**: a reply goes out from the account the mail came to. A new email starts in the account on screen. To send it from another one, click **From**, or press `a` when the cursor isn't in the text, and pick the account. The draft moves there with its text and attachments, takes that account's signature, and the app follows it. The question before sending has the account in a wide colored band at the top, also when an agent asks, and you can still change it there.
+**Search all accounts** with `⌘⇧F` from anywhere. `↩` looks at the mail on this Mac, `⇧↩` asks Gmail. The results are listed by account, and `v` shows one account only. They stay in the **Search** tab of All Accounts, and `esc` takes you back to where you were.
+
+**Sending**: a reply goes out from the account the mail came to. A new email starts in the account on screen, in All Accounts in your first one. To send it from another one, click **From**, or press `a` when the cursor isn't in the text, and pick the account. The draft moves there with its text and attachments, takes that account's signature, and the app follows it. The question before sending has the account in a wide colored band at the top, also when an agent asks, and you can still change it there.
 
 **Settings → Accounts** has the order (drag them), and for each account its name, description, color, notifications, signatures, mail filters and agent access. Notifications start with the account's name.
 

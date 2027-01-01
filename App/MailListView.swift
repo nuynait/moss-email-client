@@ -16,25 +16,29 @@ struct MailListView: View {
     @EnvironmentObject private var mail: MailController
     /// Redraws when the selection moves (mail.selectedId lives there, not in the mail's own changes).
     @EnvironmentObject private var selection: ListSelection
+    @EnvironmentObject private var all: AllAccounts
     @EnvironmentObject private var found: ListFind
     let title: String
     @StateObject private var tail = ScrollTail()
 
     var body: some View {
+        // Worked out once per drawing: the list folds topics and filters on every read.
+        let visible = model.listed, cursor = model.cursorId
         VStack(spacing: 0) {
-            header
+            header(visible)
             if let l = model.link { TerminalLinkCard(link: l) }
             columnHeader
             if model.link != nil {
                 LinkList(results: model.linkResults)
-            } else if mail.visibleRows.isEmpty {
+            } else if visible.isEmpty {
                 emptyState
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            ForEach(mail.visibleRows) { row in
-                                ThreadRowView(row: row, selected: row.id == mail.selectedId,
+                            ForEach(visible) { r in
+                                let model = r.model, mail = r.model.mail, row = r.row
+                                ThreadRowView(row: row, selected: r.id == cursor,
                                               tracked: mail.isTracked(row), pending: mail.pendingIds.contains(row.id),
                                               me: mail.account?.email ?? "",
                                               status: mail.isTracked(row) ? model.tracking.state(row.id) : nil,
@@ -44,8 +48,9 @@ struct MailListView: View {
                                                                     writing: model.summaries.isBusy(row.id)),
                                               groupCount: model.groups.group(row.id)?.threadIds.count,
                                               marked: mail.marked.contains(row.id),
-                                              find: found.row(row.id, current: row.id == mail.selectedId))
-                                    .id(row.id)
+                                              find: found.row(r.id, current: r.id == cursor),
+                                              account: model.hub.inAll ? TerminalAccountName(model) : nil)
+                                    .id(r.id)
                                     .overlay(alignment: .leading) { RestoredMark(on: mail.justRestored == row.id) }
                                     .offset(x: mail.leaving.contains(row.id) || mail.returning.contains(row.id) ? -80 : 0)
                                     .opacity(mail.leaving.contains(row.id) || mail.returning.contains(row.id) ? 0 : 1)
@@ -57,29 +62,30 @@ struct MailListView: View {
                         }
                         .scrollTargetLayout()
                     }
-                    .onChange(of: mail.selectedId) { _, id in
+                    .onChange(of: cursor) { _, id in
                         if let id { withAnimation(.linear(duration: 0.08)) { proxy.scrollTo(id) } }
                     }
-                    .vimScroll(tail, proxy: proxy, command: model.scrollCommand) { mail.selectedId }
-                    .liveRows(mail.filtered, rows: mail.visibleRows, proxy: proxy)
+                    .vimScroll(tail, proxy: proxy, command: model.scrollCommand) { model.cursorId }
+                    .liveRows(model.hub.shown.map(\.mail.filtered), rows: visible, proxy: proxy)
                 }
-                .overlay(alignment: .top) { FilteredGlow(filtered: mail.filtered, colors: [Theme.amber.opacity(0), Theme.amber, Theme.amberLight, Theme.amber.opacity(0)]) }
+                .overlay(alignment: .top) { FilteredGlow(filtered: model.hub.shown.map(\.mail.filtered), colors: [Theme.amber.opacity(0), Theme.amber, Theme.amberLight, Theme.amber.opacity(0)]) }
             }
         }
     }
 
-    private var header: some View {
+    private func header(_ visible: [ListRow]) -> some View {
         HStack(spacing: 14) {
             Text(title).font(Theme.mono(15, .semibold)).foregroundStyle(Theme.amber)
             if model.currentTab == 9 && model.link == nil {
                 FinishedSwitch()
             }
             if model.link != nil {
+                if model.hub.inAll { TerminalAccountName(model).font(Theme.mono(13, .semibold)).fixedSize() }
                 Text("linking · nothing changes until ↩").font(Theme.mono(13)).foregroundStyle(Theme.dimmer)
             } else {
-                Text(summaryLine).font(Theme.mono(13)).foregroundStyle(Theme.dimmer)
-                if mail.progress.phase == .priority || mail.progress.phase == .backfill {
-                    SyncProgressLine()
+                Text(summaryLine(visible)).font(Theme.mono(13)).foregroundStyle(Theme.dimmer).lineLimit(1)
+                if let m = model.hub.shown.first(where: { $0.mail.progress.phase == .priority || $0.mail.progress.phase == .backfill }) {
+                    SyncProgressLine(progress: m.mail.progress, account: model.hub.inAll ? m.accountTitle : nil).fixedSize()
                 }
             }
             Spacer()
@@ -89,7 +95,7 @@ struct MailListView: View {
                     Text("tracked ·").font(Theme.mono(13)).foregroundStyle(Theme.dim)
                     KeyHint("L", label: "toggle")
                 }
-                if model.currentTab == 6 { FilteredHint(filters: mail.filters, filtered: mail.filtered) }
+                if model.currentTab == 6 { FilteredHint() }
                 if model.link == nil { Text("│").foregroundStyle(Theme.separator) }
                 KeyHint("/", label: "search")
             }
@@ -98,15 +104,15 @@ struct MailListView: View {
         .frame(height: 50)
     }
 
-    private var summaryLine: String {
-        let rows = mail.visibleRows
-        let unread = rows.filter(\.unread).count
-        let tracked = rows.filter { mail.isTracked($0) }.count
-        let live = mail.filtered.on ? rows.count { $0.origin == .filtered } : 0, stored = rows.count - live
+    private func summaryLine(_ rows: [ListRow]) -> String {
+        let unread = rows.count { $0.row.unread }
+        let tracked = rows.count { $0.model.mail.isTracked($0.row) }
+        let live = model.showsFilteredMail ? rows.count { $0.row.origin == .filtered } : 0, stored = rows.count - live
         var parts = ["\(stored) thread\(stored == 1 ? "" : "s")", "\(unread) unread", "\(tracked) tracked"]
         if live > 0 { parts.insert("\(live) only in Gmail", at: 1) }
-        if !mail.pendingIds.isEmpty { parts.append("\(mail.pendingIds.count) change\(mail.pendingIds.count == 1 ? "" : "s") waiting for Gmail") }
-        if mail.isStalled, let last = mail.lastFetchAt { parts.append("as of \(Format.clock(last))") }
+        let waiting = model.hub.shown.reduce(0) { $0 + $1.mail.pendingIds.count }
+        if waiting > 0 { parts.append("\(waiting) change\(waiting == 1 ? "" : "s") waiting for Gmail") }
+        if !model.hub.inAll, mail.isStalled, let last = mail.lastFetchAt { parts.append("as of \(Format.clock(last))") }
         return parts.joined(separator: " · ")
     }
 
@@ -114,7 +120,7 @@ struct MailListView: View {
         HStack(spacing: 0) {
             Spacer().frame(width: ListColumns.mark)
             col("WHEN", ListColumns.when)
-            col("FROM", ListColumns.from)
+            col(model.hub.inAll && model.link == nil ? "FROM · ACCOUNT" : "FROM", ListColumns.from)
             Text("SUBJECT · SUMMARY").frame(maxWidth: .infinity, alignment: .leading)
             col("SESSION", ListColumns.session)
             col("STATUS", ListColumns.state)
@@ -128,9 +134,9 @@ struct MailListView: View {
 
     @ViewBuilder private var emptyState: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if mail.progress.phase == .priority {
+            if model.hub.shown.contains(where: { $0.mail.progress.phase == .priority }) {
                 Text("downloading your inbox and moss threads…").foregroundStyle(Theme.dim)
-            } else if mail.accountState == .ready && mail.lastFetchAt == nil {
+            } else if model.hub.shown.contains(where: { $0.mail.accountState == .ready && $0.mail.lastFetchAt == nil }) {
                 HStack(spacing: 8) { Spinner(); Text("first fetch…").foregroundStyle(Theme.dim) }
             } else {
                 Text("nothing here").foregroundStyle(Theme.faint)
@@ -161,12 +167,15 @@ extension View {
 }
 
 struct SyncProgressLine: View {
-    @EnvironmentObject private var mail: MailController
+    let progress: SyncProgress
+    /// In All Accounts: whose mail it is.
+    var account: String?
+
     var body: some View {
-        let p = mail.progress
+        let p = progress
         HStack(spacing: 6) {
             Spinner()
-            Text(p.phase == .priority ? "first sync · inbox + moss" : "backfill · 90 days")
+            Text((account.map { $0 + ": " } ?? "") + (p.phase == .priority ? "first sync · inbox + moss" : "backfill · 90 days"))
             if p.total > 0 { Text("\(p.done)/\(p.total)").foregroundStyle(Theme.text) }
         }
         .font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
@@ -209,6 +218,8 @@ struct ThreadRowView: View {
     var marked = false
     /// The search on this page.
     var find: RowFind?
+    /// All Accounts: whose it is.
+    var account: TerminalAccountName?
     /// Linking: only in Gmail; and where a result is.
     var far: LinkItem.Far?
     var place: String?
@@ -243,11 +254,17 @@ struct ThreadRowView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(marks[1]).font(Theme.mono(14, row.unread ? .semibold : .regular))
                     .foregroundStyle(row.unread ? Theme.bright : Theme.text).lineLimit(1)
-                if let groupCount {
-                    Text("◆ \(groupCount) topics").font(Theme.mono(12.5, .semibold)).foregroundStyle(Theme.blue)
-                } else {
-                    Text(far != nil && row.messageCount == 0 ? "—" : row.messageCount == 1 ? "1 message" : "\(row.messageCount) messages")
-                        .font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
+                HStack(spacing: 0) {
+                    if let account {
+                        account.font(Theme.mono(12.5, .semibold))
+                        Text(" · ").font(Theme.mono(12.5)).foregroundStyle(Theme.faint).fixedSize()
+                    }
+                    if let groupCount {
+                        Text("◆ \(groupCount) topics").font(Theme.mono(12.5, .semibold)).foregroundStyle(Theme.blue).lineLimit(1).fixedSize()
+                    } else {
+                        Text(far != nil && row.messageCount == 0 ? "—" : row.messageCount == 1 ? "1 message" : "\(row.messageCount) messages")
+                            .font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer).lineLimit(1).layoutPriority(1)
+                    }
                 }
             }
             .padding(.trailing, 14)
@@ -384,13 +401,18 @@ struct Spinner: View {
 
 /// The red NOT FETCHING banner under the tab bar (DESIGN.md §23.11, screen FetchStalled).
 struct StalledBanner: View {
-    @EnvironmentObject private var mail: MailController
+    let model: AppModel
+    @ObservedObject var mail: MailController
+
+    /// In All Accounts: which one it is about.
+    @ViewBuilder private var who: some View { if model.bannerName != nil { TerminalAccountName(model).font(Theme.mono(14, .semibold)) } }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
             VStack(alignment: .leading, spacing: 6) { if mail.signInEnded { ended } else {
                 HStack(spacing: 10) {
                     Text("⚠ NOT FETCHING").font(Theme.mono(14, .semibold)).foregroundStyle(Theme.red)
+                    who
                     if let last = mail.lastFetchAt {
                         Text("last successful fetch \(Format.ago(last, now: ctx.date)) (\(Format.clock(last))) · new mail may be missing")
                             .foregroundStyle(Theme.text)
@@ -419,13 +441,15 @@ struct StalledBanner: View {
 
     @ViewBuilder private var ended: some View {
         HStack(spacing: 10) {
-            Text("⚠ GOOGLE ENDED THE SIGN-IN").font(Theme.mono(14, .semibold)).foregroundStyle(Theme.red)
+            Text("⚠ GOOGLE ENDED THE SIGN-IN").font(Theme.mono(14, .semibold)).foregroundStyle(Theme.red).fixedSize()
+            who
             Text(mail.account?.email ?? "").foregroundStyle(Theme.text).lineLimit(1)
             Spacer()
             KeyHint("⌘R", label: mail.signingInAgain ? "waiting for Google…" : "sign in again")
             KeyHint("esc", label: "hide banner")
         }
-        Text("mail on this Mac stays readable · new mail waits at Google").foregroundStyle(Theme.dim)
+        Text(model.bannerName == nil ? "mail on this Mac stays readable · new mail waits at Google"
+             : "its mail on this Mac stays in the list · new mail waits at Google until you sign in again").foregroundStyle(Theme.dim)
     }
 }
 

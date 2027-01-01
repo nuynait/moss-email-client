@@ -57,7 +57,9 @@ final class MailController: ObservableObject {
     @Published var bannerHidden = false
     @Published private(set) var budget = RateBudget.Snapshot(available: 0, inFlight: 0, waiting: 0)
     @Published private(set) var pendingIds: Set<String> = []
-    @Published var notice: String?
+    /// A short message at the bottom of the window. In All Accounts the page has it, whichever account said it.
+    @Published var notice: String? { didSet { if let text = notice, passNotice?(text) == true { notice = nil } } }
+    var passNotice: ((String) -> Bool)?
     /// The account's Gmail filters and which of them are followed (DESIGN.md §43.5).
     let filters = MailFilterCenter()
     /// `f`: the mail those filters keep off this Mac, live in 6:all mail.
@@ -72,7 +74,9 @@ final class MailController: ObservableObject {
     /// no notifications, no automatic summaries. The window shows what is stored.
     let previewOnly = UserDefaults.standard.bool(forKey: "previewOnly")
     /// Gmail is never changed: the development token or a preview.
-    var devReadOnly: Bool { devGmailMCP || previewOnly }
+    var devReadOnly: Bool { devGmailMCP || previewOnly && !testChanges }
+    /// `-testChanges YES`, a debug copy with a made-up mailbox: archiving and labels change that mailbox.
+    private var testChanges = false
 
     private(set) var engine: SyncEngine?
     private(set) var index: MailIndex?
@@ -114,6 +118,7 @@ final class MailController: ObservableObject {
         /// Every thread the action changed (a batch archive is one entry) and the labels to put back on each.
         var items: [(threadId: String, restore: [String])]
         var subject: String
+        var number = 0
         var threadId: String { items.first?.threadId ?? "" }
 
         init(kind: Kind, threadId: String, subject: String, restore: [String]) {
@@ -340,11 +345,16 @@ final class MailController: ObservableObject {
         var api: GmailAPI = live
         #if DEBUG
         // A made-up mailbox (`demo-mailbox`) brings a made-up Gmail.
-        if previewOnly, let demo = DemoGmail(folder: dataFolder, account: record, index: index) { api = demo }
+        if previewOnly, let demo = DemoGmail(folder: dataFolder, account: record, index: index) {
+            demo.takesChanges = UserDefaults.standard.bool(forKey: "testChanges")
+            testChanges = demo.takesChanges
+            api = demo
+        }
         #endif
         account = record
         accountId = record.id
-        engine = SyncEngine(api: api, folder: dataFolder, account: record, index: index, readOnly: readOnly) { [weak self] p in
+        if let ended = UserDefaults.standard.string(forKey: "testSignInEnded"), ended == record.email { signInEnded = true }
+        engine = SyncEngine(api: api, folder: dataFolder, account: record, index: index, readOnly: readOnly && !testChanges) { [weak self] p in
             Task { @MainActor in self?.progressChanged(p) }
         }
         // Done / Cancelled labels made on another Mac (or before this account file): found by name, not created.
@@ -444,7 +454,7 @@ final class MailController: ObservableObject {
 
     /// Google doesn't take the stored sign-in any more: it was withdrawn there, or ran out. The stored mail stays readable.
     #if DEBUG
-    /// `-testSignInEnded YES`: as if Google had ended the sign-in.
+    /// `-testSignInEnded YES`: as if Google had ended the sign-in. An address: only that account's.
     @Published private(set) var signInEnded = UserDefaults.standard.bool(forKey: "testSignInEnded")
     #else
     @Published private(set) var signInEnded = false
@@ -656,8 +666,8 @@ final class MailController: ObservableObject {
         ActivityLog.fetched(self)
     }
 
-    /// The draft on screen, which is left alone here.
-    var openDraft: () -> String? = { nil }
+    /// The drafts that have a page open, which are left alone here.
+    var openDrafts: () -> [String] = { [] }
     var onDraftsSettled: (() -> Void)?
     private var settledSent = false
 
@@ -665,7 +675,7 @@ final class MailController: ObservableObject {
     /// once Gmail was read, and again when the older mail is here.
     private func settleSentDrafts() {
         guard let drafts, let index else { return }
-        let open = Set([openDraft()].compactMap { $0 })
+        let open = Set(openDrafts())
         Task.detached(priority: .utility) { [weak self] in
             guard let n = try? drafts.settleAlreadySent(in: index, except: open), n > 0 else { return }
             await self?.settled(n)
@@ -764,6 +774,10 @@ final class MailController: ObservableObject {
         if selectedId.map({ id in !shown.contains { $0.id == id } }) ?? true { selectedId = shown.first?.id }
     }
     var holdsCursor: ((String?) -> Bool)?
+    /// These rows are about to go. true: the cursor was moved on already (the list has other accounts' rows too).
+    var rowsGo: ((Set<String>) -> Bool)?
+    /// All Accounts: the cursor goes to this row, also when it is the one this account had last.
+    var picked: ((String) -> Void)?
 
     /// The mailbox as stored, before live rows go between them.
     private var storedRows: [ThreadRow] = []
@@ -801,6 +815,13 @@ final class MailController: ObservableObject {
     }
     /// Narrows the mailbox's rows (the Waiting tab: tracked threads by status).
     var rowFilter: (([ThreadRow]) -> [ThreadRow])?
+
+    /// Another mailbox without a new cursor.
+    func go(to box: Mailbox) {
+        guard mailbox != box else { return }
+        mailbox = box
+        reloadRows()
+    }
 
     func show(_ box: Mailbox) {
         mailbox = box
@@ -991,12 +1012,12 @@ final class MailController: ObservableObject {
         guard !work.isEmpty else { notice = rows.count > 1 ? "already archived" : "already archived"; return }
         let gone = Set(work.map(\.row.id) + listed)
         let list = visibleRows
-        if let cur = selectedId, gone.contains(cur), let i = list.firstIndex(where: { $0.id == cur }) {
+        if rowsGo?(gone) != true, let cur = selectedId, gone.contains(cur), let i = list.firstIndex(where: { $0.id == cur }) {
             selectedId = list[(i + 1)...].first { !gone.contains($0.id) }?.id ?? list[..<i].last { !gone.contains($0.id) }?.id
         }
         withAnimation(.easeIn(duration: 0.18)) { leaving.formUnion(gone) }
         let subject = work.count == 1 ? work[0].row.subject : "\(work.count) threads"
-        undoList.append(UndoEntry(kind: .archive, items: work.map { ($0.row.id, $0.remove) }, subject: subject))
+        addUndo(UndoEntry(kind: .archive, items: work.map { ($0.row.id, $0.remove) }, subject: subject))
         MailHintState.shared.noteUndoable(archived: work.count)
         Task {
             try? await Task.sleep(nanoseconds: 180_000_000)
@@ -1035,7 +1056,7 @@ final class MailController: ObservableObject {
         let present = account.trackingLabelIds.filter(row.labelIds.contains)
         let tracked = !present.isEmpty
         if tracked {
-            undoList.append(UndoEntry(kind: .mossRemoved, threadId: row.id, subject: row.subject, restore: present))
+            addUndo(UndoEntry(kind: .mossRemoved, threadId: row.id, subject: row.subject, restore: present))
             MailHintState.shared.noteUndoable(archived: nil)
         }
         Task {
@@ -1101,19 +1122,39 @@ final class MailController: ObservableObject {
         }
     }
 
-    /// `u`: the newest undoable action (DESIGN.md §23.3).
-    func undo() {
+    /// The order of undoable actions over all accounts. What one key did in several of them has one number.
+    private static var undoNumber = 0
+    private static var undoTogether = false
+
+    static func asOneUndo(_ go: () -> Void) {
+        undoNumber += 1
+        undoTogether = true
+        go()
+        undoTogether = false
+    }
+
+    private func addUndo(_ entry: UndoEntry) {
+        if !Self.undoTogether { Self.undoNumber += 1 }
+        var entry = entry
+        entry.number = Self.undoNumber
+        undoList.append(entry)
+    }
+
+    var lastUndo: UndoEntry? { undoList.last }
+
+    /// `u`: the newest undoable action (DESIGN.md §23.3). `quiet`: another account says it for this one too.
+    func undo(quiet: Bool = false, saying: String? = nil) {
         MailHintState.shared.clearUndo()
         guard let engine, let entry = undoList.popLast() else { notice = "nothing to undo"; return }
         hidden.subtract(entry.items.map(\.threadId))
         Task {
             // Back in the list first; Gmail afterwards, several at a time.
             for item in entry.items { try? await engine.changeLabelsLocally(threadId: item.threadId, add: item.restore, remove: []) }
-            notice = entry.kind == .archive ? "archive undone · \(entry.subject)" : "tracked again · \(entry.subject)"
+            if !quiet { notice = entry.kind == .archive ? "archive undone · \(saying ?? entry.subject)" : "tracked again · \(entry.subject)" }
             // A thread inside a linked topic is listed as its parent.
             let listed = sessions.topicOf?(entry.threadId) ?? entry.threadId
             let wasListed = visibleRows.contains { $0.id == listed }
-            selectedId = listed
+            if !quiet { selectedId = listed; picked?(listed) }
             showRestored(listed, slideIn: !wasListed) { self.reloadRows() }
             await withTaskGroup(of: Void.self) { group in
                 for (i, item) in entry.items.enumerated() {

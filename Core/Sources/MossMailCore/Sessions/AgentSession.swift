@@ -48,6 +48,8 @@ public struct AgentSessionRecord: Codable, Equatable, Sendable, Identifiable {
     public var effort: String?
     public var title: String
     public var accountId: String?
+    /// `accountId` of a session that was started for all accounts. No account has this id.
+    public static let everyAccount = "all"
     public var threadId: String?
     public var createdAt: Date
     /// The session's working folder (`sessions/<id>/work`); its `.claude/skills` holds the app's skills.

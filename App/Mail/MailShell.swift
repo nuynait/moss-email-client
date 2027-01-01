@@ -18,6 +18,8 @@ struct RootView: View {
 /// The Mail look's window (DESIGN.md §41): tabs in the title bar, the topic list beside the open thread, and
 /// buttons for everything. All keys still go through `AppModel.handle`.
 struct MailShell: View {
+    /// In All Accounts: what the accounts that aren't under the cursor have to say.
+    @EnvironmentObject private var all: AllAccounts
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var folder: DataFolderMonitor
     @EnvironmentObject private var mail: MailController
@@ -47,13 +49,15 @@ struct MailShell: View {
             MailTitleBar()
                 .allowsHitTesting(!model.vimEditing).opacity(model.vimEditing ? 0.5 : 1)
                 .zIndex(2)
-            if folder.state.isReady && mail.accountState == .ready && mail.showsBanner {
-                MailStalledBanner().transition(.move(edge: .top).combined(with: .opacity))
+            if folder.state.isReady {
+                ForEach(model.banners) { m in
+                    MailStalledBanner(model: m, mail: m.mail).transition(.move(edge: .top).combined(with: .opacity))
+                }
             }
             MailUpdateNote(update: model.hub.update)
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .animation(MS.spring, value: mail.showsBanner)
+        .animation(MS.spring, value: model.banners.map(ObjectIdentifier.init))
         .background(MS.bg)
         .foregroundStyle(MS.ink)
         .font(MS.body)
@@ -87,6 +91,7 @@ let mailTitleBarHeight: CGFloat = 52
 
 struct MailTitleBar: View {
     @EnvironmentObject private var hub: AccountHub
+    @EnvironmentObject private var all: AllAccounts
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var folder: DataFolderMonitor
     @EnvironmentObject private var mail: MailController
@@ -162,16 +167,8 @@ struct MailTitleBar: View {
 
     private func count(_ n: Int) -> Int? {
         guard ready else { return nil }
-        switch n {
-        case 1: return mail.inboxTopics == 0 ? nil : mail.inboxTopics
-        case 2: return model.tracking.openCount == 0 ? nil : model.tracking.openCount
-        case 3: return model.tracking.followUpCount == 0 ? nil : model.tracking.followUpCount
-        case 4: return model.draftList.isEmpty ? nil : model.draftList.count
-        case 7:
-            let live = mail.sessions.sessions.filter(mail.sessions.isLive).count
-            return live == 0 ? nil : live
-        default: return nil
-        }
+        let c = model.tabCount(n)
+        return c == 0 ? nil : c
     }
 }
 
@@ -205,46 +202,25 @@ struct MSRowButtonStyle: ButtonStyle {
 struct MailFetchStatus: View {
     /// Another account's than the one on screen.
     var account: String?
+    @EnvironmentObject private var all: AllAccounts
+    @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var mail: MailController
     @EnvironmentObject private var folder: DataFolderMonitor
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { ctx in
-            let (text, color, detail) = state(now: ctx.date)
+            let s = model.fetchState(now: ctx.date), text = s.text
             HStack(spacing: 6) {
-                if mail.fetching { MSSpinner(size: 10) } else { Circle().fill(color).frame(width: 7, height: 7) }
+                if model.hub.shown.contains(where: \.mail.fetching), s.weight < 4 { MSSpinner(size: 10) } else { Circle().fill(s.color).frame(width: 7, height: 7) }
                 ViewThatFits(in: .horizontal) {
                     Text(account.map { "\($0): " + text.prefix(1).lowercased() + text.dropFirst() } ?? text).lineLimit(1).fixedSize()
                     EmptyView()
                 }
             }
             .font(MS.small).foregroundStyle(MS.muted)
-            .help(detail)
-            .onTapGesture { mail.retryNow() }
+            .help(s.detail)
+            .onTapGesture { if model.hub.inAll { model.fetchNow() } else { mail.retryNow() } }
         }
-    }
-
-    private func state(now: Date) -> (String, Color, String) {
-        guard folder.state.isReady else { return ("Paused", MS.danger, "Your library isn't available, so nothing is fetched") }
-        switch mail.accountState {
-        case .ready: break
-        case .signingIn: return ("Signing in…", MS.warn, "Waiting for Google")
-        case .filtersStep: return ("Signed in", MS.ok, "The first download starts after this step")
-        default: return ("Not signed in", MS.faint, "Sign in to fetch mail")
-        }
-        if mail.signInEnded { return ("Signed out by Google", MS.danger, "Google ended the sign-in · click to sign in again (⌘R)") }
-        if mail.isStalled, let since = mail.stalledSince {
-            return ("Not updated for \(Format.span(now.timeIntervalSince(since)))", MS.danger, mail.stallCause)
-        }
-        if let until = mail.budget.pausedUntil, until > now {
-            return ("Gmail busy · retry in \(Format.countdown(until.timeIntervalSince(now)))", MS.warn, "Gmail asked the app to slow down")
-        }
-        if mail.fetching { return ("Updating…", MS.dot, "Fetching new mail") }
-        if mail.progress.lastError != nil { return ("Last update failed", MS.danger, mail.progress.lastError ?? "") }
-        guard let last = mail.lastFetchAt else { return ("Updating…", MS.dot, "First fetch") }
-        let ago = now.timeIntervalSince(last)
-        let text = ago < 60 ? "Updated just now" : "Updated \(Format.span(ago)) ago"
-        return (text, MS.dot, "Last fetch \(Format.clock(last)) · click to fetch now (⌘R)")
     }
 }
 
@@ -257,7 +233,7 @@ struct MailMoreMenu: View {
     var body: some View {
         Menu {
             Button("New Email") { model.composeNew() }
-            Button("Fetch Now") { mail.retryNow(); mail.notice = "Fetching now" }
+            Button("Fetch Now") { model.fetchNow() }
             Divider()
             Button("Commands…") { model.openPalette() }
             Button("Keyboard Shortcuts") { model.openHelp() }
@@ -287,15 +263,18 @@ struct MailMoreMenu: View {
 
 /// "Mail hasn't updated" under the title bar (DESIGN.md §23.11).
 struct MailStalledBanner: View {
-    @EnvironmentObject private var mail: MailController
+    let model: AppModel
+    @ObservedObject var mail: MailController
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { ctx in
             HStack(spacing: 10) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(MS.warn)
+                if model.bannerName != nil { AccountTile(letter: model.accountLetter, color: model.hub.color(of: model), size: 22) }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title(now: ctx.date)).font(MS.font(13, .semibold)).foregroundStyle(MS.ink)
-                    Text(mail.signInEnded ? "Mail on this Mac stays readable. New mail waits at Google until you sign in again."
+                    Text(mail.signInEnded ? (model.bannerName == nil ? "Mail on this Mac stays readable." : "Its mail on this Mac stays in the list.")
+                            + " New mail waits at Google until you sign in again."
                          : "\(mail.stallCause) · Mail on this Mac still works; changes go to Gmail when it's back.")
                         .font(MS.small).foregroundStyle(MS.ink3).lineLimit(1)
                 }
@@ -304,9 +283,9 @@ struct MailStalledBanner: View {
                     MButton(mail.signingInAgain ? "Waiting for Google…" : "Sign In Again", icon: "arrow.up.right", kind: .primary,
                             help: "Opens Google in your browser (⌘R)") { mail.signInAgain() }
                 } else {
-                    MButton("Try Now", icon: "arrow.clockwise", help: "Fetch now (⌘R)") { mail.retryNow() }
+                    MButton("Try Now", icon: "arrow.clockwise", help: "Fetch now (⌘R)") { if model.hub.inAll { model.hub.current.fetchNow() } else { mail.retryNow() } }
                 }
-                MButton("Hide", kind: .ghost, help: "Hide this banner (esc)") { withAnimation(MS.spring) { mail.bannerHidden = true } }
+                MButton("Hide", kind: .ghost, help: "Hide this banner (esc)") { withAnimation(MS.spring) { model.hideBanner() } }
             }
             .padding(.horizontal, 16).padding(.vertical, 9)
             .background(MS.warnBg)
@@ -315,6 +294,12 @@ struct MailStalledBanner: View {
     }
 
     private func title(now: Date) -> String {
+        if let name = model.bannerName { return "\(name): " + (mail.signInEnded ? words(now: now) : words(now: now).lowercasedFirst) }
+        return words(now: now)
+    }
+
+    private func words(now: Date) -> String {
+        if mail.signInEnded, model.bannerName != nil { return "Google ended the sign-in" }
         if mail.signInEnded { return "Google ended the sign-in" + (mail.account.map { " of \($0.email)" } ?? "") }
         guard let last = mail.lastFetchAt else { return "Mail hasn't updated yet" }
         return "Mail hasn't updated since \(Format.clock(last)) (\(Format.ago(last, now: now)))"
@@ -323,20 +308,21 @@ struct MailStalledBanner: View {
 
 /// Toasts at the bottom of the window: the send hold, notices.
 struct MailToasts: View {
+    @EnvironmentObject private var all: AllAccounts
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var mail: MailController
 
     var body: some View {
         VStack(spacing: 8) {
             MailSendToasts()
-            if let text = mail.notice {
+            if let text = model.shownNotice {
                 MailNoticeToast(text: text)
                     .id(text)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .padding(.bottom, 18 + lift)
-        .animation(MS.spring, value: mail.notice)
+        .animation(MS.spring, value: model.shownNotice)
         .animation(MS.spring, value: lift)
     }
 
@@ -346,7 +332,7 @@ struct MailToasts: View {
         switch model.screen {
         case .draft: return 70
         case .tab(7): return 46
-        default: return mail.marked.isEmpty || model.link != nil ? 0 : 52
+        default: return model.markedCount == 0 || model.link != nil ? 0 : 52
         }
     }
 }
@@ -366,10 +352,10 @@ struct MailNoticeToast: View {
         .padding(.horizontal, 14).padding(.vertical, 9)
         .frame(maxWidth: 560)
         .msFloating(radius: 12)
-        .onTapGesture { mail.notice = nil }
+        .onTapGesture { model.clearNotice() }
         .task(id: text) {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
-            if mail.notice == text { mail.notice = nil }
+            model.clearNotice(text)
         }
     }
 

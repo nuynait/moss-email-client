@@ -77,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let hub = self?.hub else { return }
             let model = hub.model(account) ?? hub.current!
             hub.openMainWindow?()
-            hub.show(model) { if let thread { model.openThread(model.mail.sessions.topicOf?(thread) ?? thread) } }
+            hub.bring(model) { if let thread { model.openThread(model.mail.sessions.topicOf?(thread) ?? thread) } }
         }
         hub.isWindowInFront = { [weak self] in self?.mainWindow.isInFront ?? false }
         // `mossmail send` (an agent) signals a send request; the app also looks at launch and when it comes forward.
@@ -108,7 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let wake = WakeCenter(sessions: { [weak self] in self?.hub.models.map(\.mail.sessions) ?? [] }) { [weak self] sessions in
                 guard let hub = self?.hub else { return }
                 hub.openMainWindow?()
-                if let m = hub.models.first(where: { $0.mail.sessions === sessions }) { hub.show(m) }
+                if let m = hub.models.first(where: { $0.mail.sessions === sessions }) { hub.bring(m) }
             }
             wake.start()
             wakeCenter = wake
@@ -161,7 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// (An agent that waits for the person stays in tmux over the restart.)
     private var isQuiet: Bool {
         let open = NSApp.windows.contains { ($0.isVisible || $0.isMiniaturized) && !$0.className.contains("StatusBar") }
-        return !open && hub.stage == .open && !hub.isHolding && hub.sessionsWorking == 0 && hub.models.allSatisfy { $0.compose == nil }
+        return !open && hub.stage == .open && !hub.isHolding && hub.sessionsWorking == 0 && hub.models.allSatisfy(\.openDrafts.isEmpty)
     }
 
     // Finder and launchers request activation in the open event. A login item or `open -g` can open in the background.
@@ -190,7 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if !hub.isHolding {
             // Every account can have a draft open.
-            let open = hub.models.compactMap { m in m.compose.map { (m, $0) } }.filter { !$0.0.removeIfUntouched($0.1) }
+            let open = hub.models.flatMap { m in m.openDrafts.map { (m, $0) } }.filter { !$0.0.removeIfUntouched($0.1) }
             guard !open.isEmpty else { return .terminateNow }
             final class Once { var done = false }
             let once = Once()

@@ -30,6 +30,8 @@ struct DraftSection: Identifiable, Equatable {
 
 struct DraftGroup: Identifiable, Equatable {
     var id: String
+    /// Its account, where the drafts of all are listed.
+    var account: String?
     var threadId: String?
     var title: String
     var drafts: [DraftRecord]

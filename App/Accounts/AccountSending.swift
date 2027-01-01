@@ -36,7 +36,7 @@ extension AccountHub {
         m.confirm = nil
         if c.full { other.showSendRequest(r, track: track, forward: false); return }
         let tab = m.currentTab
-        show(other) { other.goTab(tab); other.askToSend(id, track: track) }
+        bring(other) { other.goTab(tab); other.askToSend(id, track: track) }
     }
 
     private func move(_ id: String, from m: AppModel, to other: AppModel) -> DraftRecord? {
@@ -68,11 +68,15 @@ extension AccountHub {
             c.find.text?.window?.makeFirstResponder(nil)
             c.close()
             if m.compose === c { m.compose = nil }
+            // In All Accounts one stays there, and closing it goes back to the email it was begun over.
+            let back = inAll ? all.draftBack : nil
+            all.draftBack = nil
             m.backFromDraft()
             let tab = m.currentTab
-            show(other) {
+            bring(other) { [self] in
                 other.goTab(tab)
                 other.openDraft(id, fresh: fresh)
+                all.draftBack = back
                 other.compose?.start = start
                 then?()
             }

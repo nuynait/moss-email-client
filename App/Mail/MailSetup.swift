@@ -836,7 +836,7 @@ struct MailFirstDownloadOverlay: View {
 
     var body: some View {
         ZStack {
-            if mail.firstDownload && mail.accountState == .ready {
+            if mail.firstDownload && mail.accountState == .ready && !model.hub.inAll {
                 MSSheet(width: 640) { card }
             }
         }
