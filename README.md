@@ -59,7 +59,7 @@ One button installs the skill for all of them. You don't need to set up a Gmail 
 it, and you still have ten seconds to undo. A plain `↩` never sends.
 
 <p align="center">
-  <img src="docs/images/send.webp" width="640" alt="Codex asks to send an email: recipient, subject and full text, with Don't send, Edit first and Send">
+  <img src="docs/images/send.webp" width="640" alt="Codex asks to send an email from the Work account: recipient, subject and full text, with Don't Send, Edit First and Send from Work">
 </p>
 
 ## All your accounts, one list
@@ -67,6 +67,10 @@ it, and you still have ten seconds to undo. A plain `↩` never sends.
 Add as many Gmail and Google Workspace accounts as you like. `⌘1` to `⌘9` switch between them, and `⌘0` shows the mail of
 all of them in one list. A reply always goes out from the account the mail came to, and agents know what each account is
 for.
+
+<p align="center">
+  <img src="docs/images/accounts.webp" alt="All Accounts: work and personal email in one list, each with the name of its account">
+</p>
 
 ## No server in between
 
@@ -95,7 +99,7 @@ command by name, and `?` shows them all:
 ## One look at the menu bar
 
 <p align="center">
-  <img src="docs/images/menu.webp" width="330" alt="The menu bar menu: 2 new responses, 1 needs a reply, 1 to follow up, 1 waiting">
+  <img src="docs/images/menu.webp" width="330" alt="The menu bar menu: 3 new responses, 2 need a reply, 1 to follow up, 1 waiting, for a work and a personal account">
 </p>
 
 The icon shows when somebody answered or you owe a reply. Click it to see who.

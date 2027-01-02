@@ -38,10 +38,12 @@ button always loads the latest version (`MOSS-Mail.dmg` next to it).
 `docs/images` (README), `Guide/images` (guide, inside the app) and the website's `img` show a made-up mailbox, never real
 mail:
 
-1. `cd Core && swift run demo-mailbox <folder>` writes the mailbox.
+1. `cd Core && swift run demo-mailbox <folder> --two` writes the mailbox, with the accounts Work and Personal. README and
+   website show the same one, so take all pictures on the same day: dates and counts then agree.
 2. `scripts/ui-test.sh <steps> <out>` with `-uiShotScale 2` draws a test copy of the app at twice the size. With
    `CFFIXED_USER_HOME=<home>` and the mailbox at `<home>/MossEmail` the app shows `~/MossEmail`. `-previewAgentText
-   scripts/pictures/agent.ansi` puts a captured answer into the agent pane.
+   scripts/pictures/agent.ansi` puts a captured answer into the agent pane. `-accountLast <account id>` chooses the
+   account the app starts with.
    `-dimInactiveSide NO` keeps both sides at full brightness, `-startConfirm <draft id> -startConfirmAgent claude` opens
    an agent's send window, and `-renderMenu <file>` draws the menu bar's menu.
 3. `scripts/pictures/frame.swift` cuts and frames them (usage at its top). README and website use WebP
