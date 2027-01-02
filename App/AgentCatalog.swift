@@ -233,13 +233,17 @@ enum SessionContext {
     ## The browser
 
     MOSS Mail has opened a Google Chrome window for this session (its own profile, never the person's everyday
-    Chrome). `agent-browser.json` in this folder connects every `agent-browser` command to that window, so run
-    plain commands from this folder: `agent-browser open <url>`, `agent-browser snapshot -i`, `click`, `fill`.
+    Chrome). `./agent-browser` in this folder is the agent-browser that comes with MOSS Mail, connected to that window:
+    `./agent-browser open <url>`, `./agent-browser snapshot -i`, `click`, `fill`.
+    - Where the skill `agent-browser` writes `agent-browser …` or `npx agent-browser …`, run `./agent-browser …`. Never
+      install agent-browser or a browser, and never use another copy on this Mac.
     - Never pass `--headed`, `--profile`, `--session`, `--cdp` or `--auto-connect`, and never start another
       browser or Chrome yourself.
-    - Never run `agent-browser close`: the window is the person's too; they sign in there.
-    - If agent-browser cannot connect, the person closed the window: ask them to press `b` in MOSS Mail to open
-      it again, then retry.
+    - Never run `./agent-browser close`: the window is the person's too; they sign in there.
+    - If it cannot connect, the person closed the window: ask them to press `b` in MOSS Mail to open it again, then
+      retry.
+    - `./google-client workspace`, `personal` or `agent` checks that client file: it waits for it, then prints its type,
+      client id and project id, never the secret. This Mac may have no Python, Node or Homebrew: don't use them.
 
     """
 
@@ -286,18 +290,25 @@ enum SessionContext {
         // Thread sessions answer through .mossmail/ (summary.json); it exists so no agent needs a shell to make it.
         try fm.createDirectory(at: work.appendingPathComponent(".mossmail"), withIntermediateDirectories: true)
         if record.kind == .repair {
-            // `mossmail` may not be on the person's PATH, or be another version's: this is the app's own, for this library.
-            func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-            let tool = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/mossmail").path, file = work.appendingPathComponent("library-repair")
-            try "#!/bin/sh\n# Written by MOSS Mail: ./library-repair keep <step> <path> | check <step>\nexec \(q(tool)) repair \"$@\" -dataFolderPath \(q(dataPaths(record).root))\n"
-                .write(to: file, atomically: true, encoding: .utf8)
-            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+            try writeTool("library-repair", in: record.workdir, about: "./library-repair keep <step> <path> | check <step>",
+                          "exec \(helper("mossmail")) repair \"$@\" -dataFolderPath \(quoted(dataPaths(record).root))")
         }
         let wakeMe = work.appendingPathComponent("wake-me")
         try wakeScript.write(to: wakeMe, atomically: true, encoding: .utf8)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wakeMe.path)
         try prompt.write(to: work.appendingPathComponent("prompt.md"), atomically: true, encoding: .utf8)
     }
+
+    /// `./<name>` in a session's folder runs a program of the app (`helper`): agents find it there whatever their PATH is,
+    /// and it is never another version's.
+    static func writeTool(_ name: String, in workdir: String, about: String, _ script: String) throws {
+        let file = workdir + "/" + name
+        try "#!/bin/sh\n# Written by MOSS Mail: \(about)\n\(script)\n".write(toFile: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file)
+    }
+
+    static func quoted(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+    static func helper(_ name: String) -> String { quoted(Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/" + name).path) }
 
     /// A reused session gets the app's current skills (they may have changed with an app update).
     static func refreshSkills(of record: AgentSessionRecord) {

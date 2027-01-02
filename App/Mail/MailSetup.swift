@@ -487,7 +487,7 @@ struct MailClientStep: View {
     private var agentCard: some View {
         MailWayCard(selected: flow.clientWay == .agent, icon: "sparkles",
                     title: "Let an agent set it up",
-                    text: "An agent opens Google Cloud in its own browser window and makes the client. It stops whenever Google needs you.",
+                    text: "Claude Code, Codex or Antigravity opens Google Cloud in its own Chrome window and makes the client. It stops whenever Google needs you.",
                     ai: true, pick: { flow.clientWay = .agent }) {
             MailSetupAgentControls(agent: sessions.session(kind: .googleSetup), sessions: sessions) { model.startClientSetupAgent() }
         }
@@ -524,6 +524,7 @@ struct MailClientStep: View {
 struct MailSetupAgentControls: View {
     let agent: AgentSessionRecord?
     @ObservedObject var sessions: AgentSessions
+    @ObservedObject private var chrome = ChromeCheck.shared
     @EnvironmentObject private var mail: MailController
     let start: () -> Void
 
@@ -538,10 +539,16 @@ struct MailSetupAgentControls: View {
                     sessions.delete(agent); mail.notice = "setup agent ended and deleted"
                 }
             }
-        } else {
+        } else if chrome.installed {
             HStack(spacing: 8) {
                 MButton("Start the Setup Agent", icon: "sparkles", kind: .primary, help: "Pick an agent and start it (a)", action: start)
                 Text("It opens beside this card").font(MS.small).foregroundStyle(MS.muted)
+            }
+        } else {
+            HStack(spacing: 10) {
+                MButton("Get Google Chrome", icon: "arrow.down.circle", kind: .primary, help: "Open Chrome's download page (a)", key: "a", action: start)
+                Text("The agent needs Chrome, which isn't on this Mac. Install it, then come back. The other ways work without it.")
+                    .font(MS.small).foregroundStyle(MS.muted).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -688,6 +695,7 @@ struct MailAgentAccessStep: View {
     @ObservedObject var access: AgentAccess
     @ObservedObject var sessions: AgentSessions
     @ObservedObject private var flow = MailSetupFlow.shared
+    @ObservedObject private var chrome = ChromeCheck.shared
 
     var body: some View {
         MailStepBody {
@@ -785,12 +793,14 @@ struct MailAgentAccessStep: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Needs a second Google client, marked for AI agents").font(MS.font(13, .semibold))
-                    Text("About 3 minutes in the same Google Cloud project: from a file, with an agent, or by hand.")
-                        .font(MS.small).foregroundStyle(MS.muted)
+                    Text(chrome.installed ? "About 3 minutes in the same Google Cloud project: from a file, with an agent, or by hand."
+                         : "From a file or by hand. An agent can do it too, but needs Google Chrome, which isn't on this Mac.")
+                        .font(MS.small).foregroundStyle(MS.muted).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 MButton("Import File…", icon: "doc", help: "Import the client JSON (i)") { access.importClient() }
-                MButton("Set Up with an Agent", icon: "sparkles", kind: .soft, help: "Pick an agent and start it (a)") {
+                MButton(chrome.installed ? "Set Up with an Agent" : "Get Google Chrome", icon: chrome.installed ? "sparkles" : "arrow.down.circle", kind: .soft,
+                        help: chrome.installed ? "Pick an agent and start it (a)" : "Open Chrome's download page (a)") {
                     model.startAgentAccessSetupAgent()
                 }
                 IconButton(icon: flow.agentWay == .steps ? "chevron.up" : "list.number",
@@ -1336,11 +1346,13 @@ struct TerminalMiniPreview: View {
 // MARK: actions the buttons share with the keys
 
 extension AppModel {
-    /// `a` on the client step: pick an agent, then it sets up the Google client in its own browser.
+    /// `a` on the client step: pick an agent, then it sets up the Google client in its own browser. Without Chrome: its
+    /// download page.
     func startClientSetupAgent() {
         let setup = mail.clientSetup
         let sessions = mail.sessions
         MailSetupFlow.shared.clientWay = .agent
+        guard ChromeCheck.shared.readyOrDownload(mail) else { return }
         agentPicker = AgentPicker(title: "Google client setup · \(setup.kind.title)") { choice in
             if let old = sessions.session(kind: .googleSetup) { sessions.delete(old) }
             setup.startAgent(sessions: sessions, choice: choice)
@@ -1351,7 +1363,7 @@ extension AppModel {
     func startAgentAccessSetupAgent() {
         let access = agentAccess
         let sessions = mail.sessions
-        guard !access.hasClient else { return }
+        guard !access.hasClient, ChromeCheck.shared.readyOrDownload(mail) else { return }
         agentPicker = AgentPicker(title: "Agent access setup · Gmail MCP client") { choice in
             if let old = sessions.session(kind: .googleSetup) { sessions.delete(old) }
             access.startSetupAgent(sessions: sessions, choice: choice)

@@ -351,6 +351,9 @@ enum MailHints {
         return set
     }
 
+    /// Without Chrome, `a` opens its download page.
+    private static var setupAgent: MailHint { H("a", ChromeCheck.shared.installed ? "Setup agent" : "Get Chrome") }
+
     private static func signIn(_ setup: GoogleClientSetup, apiOff: Bool) -> MailHintSet {
         if setup.hasClient {
             return MailHintSet(hints: [H("↩", "Sign in with Google")] + (apiOff ? [H("o", "Turn on the Gmail API")] : [])
@@ -359,7 +362,7 @@ enum MailHints {
         let shared = setup.kind == .workspace
         return MailHintSet(hints: [H("w", "Workspace"), H("p", "Personal Gmail"), H("i", shared ? "Import the client files" : "Import the client file"),
                                    H("o", shared ? "Cloud Console" : "Google’s page"),
-                                   H("a", "Setup agent"), H("h", "Guide")])
+                                   setupAgent, H("h", "Guide")])
     }
 
     private static func agentAccess(_ a: AgentAccess) -> MailHintSet {
@@ -368,7 +371,7 @@ enum MailHints {
         if a.hasClient {
             return MailHintSet(hints: [H("↩", "Sign in for agents"), H("t", "Test"), H("s", "Skip"), H("h", "Guide"), .esc("Leave this step")])
         }
-        return MailHintSet(hints: [H("i", "Import the client"), H("o", a.clientKind == .workspace ? "Cloud Console" : "Google’s page"), H("a", "Setup agent"), H("s", "Skip"), H("h", "Guide"),
+        return MailHintSet(hints: [H("i", "Import the client"), H("o", a.clientKind == .workspace ? "Cloud Console" : "Google’s page"), setupAgent, H("s", "Skip"), H("h", "Guide"),
                                    .esc("Leave this step")])
     }
 
@@ -546,12 +549,21 @@ struct MailHintBar: View {
     @ObservedObject private var flow = MailSetupFlow.shared
     @ObservedObject private var preview = MailComposePreview.shared
 
+    private var inSetup: Bool {
+        switch model.mail.accountState {
+        case .signedOut, .failed: true
+        default: model.agentStep
+        }
+    }
+
     var body: some View {
         Group {
             if let m = hub.asking {
                 MailHintSendReader(model: m, find: m.sendFind.box)
             } else if model.confirm != nil {
                 MailHintSendReader(model: model, find: model.sendFind.box)
+            } else if inSetup {
+                MailHintSetupReader(setup: model.mail.clientSetup)
             } else if case .draft = model.screen, let c = model.compose {
                 MailHintDraftReader(compose: c, find: model.find)
             } else if case .thread = model.screen, let vm = model.threadVM {
@@ -571,6 +583,16 @@ struct MailHintBar: View {
         .onChange(of: model.screen) { _, _ in state.refreshFocusSoon() }
         .onChange(of: model.draftTextFocused) { _, _ in state.refreshFocusSoon() }
     }
+}
+
+/// The setup's steps: the kind of account, its client file and Chrome change them.
+private struct MailHintSetupReader: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var state = MailHintState.shared
+    @ObservedObject private var chrome = ChromeCheck.shared
+    @ObservedObject var setup: GoogleClientSetup
+
+    var body: some View { MailHintRow(set: MailHints.make(model, state: state)) }
 }
 
 private struct MailHintThreadReader: View {

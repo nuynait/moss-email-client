@@ -45,8 +45,8 @@ final class LaunchCommandTests: XCTestCase {
         var r = AgentSessionRecord(kind: .googleSetup, agent: .claude, model: "opus", effort: "high", title: "t", workdir: "/w")
         XCTAssertTrue(AgentConversation.isId(r.conversationId ?? ""))
         r.conversationId = "00000000-1111-4222-8333-444444444444"
-        XCTAssertEqual(r.launchCommand(allowedTools: ["Bash(agent-browser:*)"]),
-                       "exec claude --session-id '00000000-1111-4222-8333-444444444444' --model 'opus' --effort 'high' --allowedTools 'Bash(agent-browser:*)' -- \"$(cat prompt.md)\"")
+        XCTAssertEqual(r.launchCommand(allowedTools: ["Bash(./agent-browser:*)"]),
+                       "exec claude --session-id '00000000-1111-4222-8333-444444444444' --model 'opus' --effort 'high' --allowedTools 'Bash(./agent-browser:*)' -- \"$(cat prompt.md)\"")
     }
 
     func testCodexAndAntigravity() {

@@ -66,9 +66,9 @@ targets:
         copy:
           destination: wrapper
           subpath: Contents/Helpers
-    # tmux and Neovim ship inside the app (DESIGN.md §43.2, §43.4).
+    # tmux, Neovim and agent-browser ship inside the app (DESIGN.md §43.2, §43.4, §25).
     postBuildScripts:
-      - name: Embed tmux and Neovim
+      - name: Embed tmux, Neovim and agent-browser
         script: '"$SRCROOT/scripts/embed-tools.sh"'
         inputFiles:
           - $(SRCROOT)/build/vendor/versions
@@ -76,12 +76,14 @@ targets:
           - $(SRCROOT)/scripts/vendor.sh
           - $(SRCROOT)/Licenses
           - $(SRCROOT)/Licenses/neovim-libraries.txt
+          - $(SRCROOT)/Licenses/agent-browser-libraries.txt
           - $(SRCROOT)/Licenses/sparkle.txt
           - $(SRCROOT)/Licenses/swiftterm.txt
         outputFiles:
           - $(DERIVED_FILE_DIR)/embed-tools.stamp
           # So a removed or new app gets them again.
           - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/tmux
+          - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/agent-browser
           - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/nvim/bin/nvim
       # On every build: Xcode copies Sparkle again whenever it likes, with its project's signatures inside.
       - name: Sign Sparkle's helpers

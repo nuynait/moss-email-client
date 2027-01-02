@@ -93,15 +93,16 @@ notes() { awk -v v="## $1" '$0 == v {on=1; next} /^## / {on=0} on' "${RELEASE_NO
 # Every part another Mac needs, by name: a build step that was skipped shows here.
 verify_parts() {
   local p
-  for p in "MacOS/MOSS Mail" Helpers/mossmail Helpers/tmux Resources/nvim/bin/nvim Resources/nvim/share/nvim/runtime/syntax/syntax.vim \
+  for p in "MacOS/MOSS Mail" Helpers/mossmail Helpers/tmux Helpers/agent-browser Resources/nvim/bin/nvim Resources/nvim/share/nvim/runtime/syntax/syntax.vim \
     Frameworks/Sparkle.framework/Versions/B/Autoupdate Frameworks/Sparkle.framework/Versions/B/Updater.app Resources/AppIcon.icns \
     Resources/Guide/guide.md Resources/Guide/whats-new.md Resources/Fonts Resources/Licenses/sparkle.txt Resources/Licenses/tmux.txt \
     Resources/Skills Resources/AgentSkills/gmail/SKILL.md; do
     [ -e "$1/Contents/$p" ] || die "missing in the app: $p"
   done
-  # Test texts and paths of the Mac it was built on don't belong in it.
+  # Test texts and paths of the Mac it was built on don't belong in it. (Neovim and agent-browser are their projects' own
+  # builds, checked against a pinned checksum.)
   local words='/Users/[a-z]'; [ ! -f owner/app-words ] || words="$words|$(cat owner/app-words)"
-  ! LC_ALL=C /usr/bin/grep -rlaE "$words" "$1/Contents" --exclude-dir=nvim || die "private words in the files above"
+  ! LC_ALL=C /usr/bin/grep -rlaE "$words" "$1/Contents" --exclude-dir=nvim --exclude=agent-browser || die "private words in the files above"
   [ "$("$1/Contents/Helpers/mossmail" version)" = "mossmail $2" ] || die "mossmail doesn't say it is version $2"
 }
 

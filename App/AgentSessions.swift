@@ -235,7 +235,7 @@ final class AgentSessions: ObservableObject {
                                            prompt: Bool = true) throws {
         let binary = record.agent.binary
         var allowedTools = allowedTools
-        if record.kind.usesBrowser, !allowedTools.contains("Bash(agent-browser:*)") { allowedTools.append("Bash(agent-browser:*)") }
+        if record.kind.usesBrowser { allowedTools += ["Bash(./agent-browser:*)", "Bash(./google-client:*)"] }
         let script = """
         \(AgentCatalog.pathSetup)
         if ! command -v \(binary) >/dev/null; then echo "\(record.agent.title) (\(binary)) is not installed."; exit 1; fi

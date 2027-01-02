@@ -200,7 +200,7 @@ final class GoogleClientSetup: ObservableObject {
         do {
             try Self.makeConfigFolders()
             try sessions.start(kind: .googleSetup, choice: choice, title: "Google client setup · \(kind.rawValue)",
-                               prompt: Self.prompt(kind), allowedTools: ["Bash(agent-browser:*)"])
+                               prompt: Self.prompt(kind))
             agentError = nil
             watch()
         } catch {
@@ -216,8 +216,8 @@ final class GoogleClientSetup: ObservableObject {
     static func prompt(_ kind: GoogleClientKind) -> String {
         """
         Use the mossmail-google-setup skill (skills/mossmail-google-setup/SKILL.md) to set up MOSS Mail's Google \
-        client for a **\(kind.rawValue)** account (\(kind.title), like \(kind.example)). Drive the browser with the \
-        agent-browser skill (skills/agent-browser/SKILL.md). Save the client JSON as \
+        client for a **\(kind.rawValue)** account (\(kind.title), like \(kind.example)). Drive the browser with \
+        `./agent-browser` (skills/agent-browser/SKILL.md). Save the client JSON as \
         \(kind.path). Stop and ask me whenever Google wants me to sign in, verify or accept terms. Start by telling me \
         in two lines what you are going to do.
         """
@@ -227,6 +227,7 @@ final class GoogleClientSetup: ObservableObject {
 /// The Login screen's setup panel for the chosen account kind, shown while its client file is missing.
 struct GoogleClientSetupPanel: View {
     @ObservedObject var setup: GoogleClientSetup
+    @ObservedObject private var chrome = ChromeCheck.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -249,8 +250,9 @@ struct GoogleClientSetupPanel: View {
             }
             Text(setup.kind == .workspace ? "NO FILES? MAKE YOUR OWN, ABOUT 5 MINUTES" : "RATHER NOT DO IT BY HAND?").font(Theme.mono(11.5)).foregroundStyle(Theme.faint).padding(.top, 4)
             HStack(spacing: 10) {
-                KeyHint("a", label: "let an agent set it up")
-                Text("in its own browser window · it stops whenever Google needs you")
+                KeyHint("a", label: chrome.installed ? "let an agent set it up" : "get Google Chrome")
+                Text(chrome.installed ? "in its own Chrome window · it stops whenever Google needs you"
+                     : "an agent can do it, but it needs Chrome, which isn't on this Mac")
                     .font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer).fixedSize(horizontal: false, vertical: true)
             }
             agentLine

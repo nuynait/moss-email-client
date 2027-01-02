@@ -18,6 +18,9 @@ usage: mossmail <command> [options]
   version           print the version
 
   accounts [--json] every account: name, address, what it is for
+  google-client workspace|personal|agent
+                    check a client file of the library: its type, client id and project id, never its secret (waits up to 15 s
+                    for the file)
   repair keep <step> <path> · repair check <step>
                     for an agent that repairs the library after an update of it failed
 
@@ -85,6 +88,9 @@ case "init":
 case "accounts":
     requireFolder()
     if args.contains("--json") { printJSON(["accounts": accounts().map(accountJSON)]) } else { print(accountLines(accounts())) }
+
+case "google-client":
+    runGoogleClient(Array(args.dropFirst()))
 
 case "repair":
     runRepair(Array(args.dropFirst()))
@@ -232,6 +238,30 @@ func runRepair(_ words: [String]) {
         default: fail("usage: mossmail repair keep <step> <path in the library> | mossmail repair check <step>", .usage)
         }
     } catch { fail("mossmail repair: \(error)", .conflict) }
+}
+
+/// `mossmail google-client`: for the agent that sets up a Google client. It needs no Python on the Mac, and the file with
+/// the secret is never printed.
+func runGoogleClient(_ words: [String]) {
+    if case .unavailable(let path, let problem) = folder.check() { fail("data folder not found: \(path) (\(problem.summary))", .dataFolderMissing) }
+    let paths = DataPaths(root: folder.path)
+    let file: String
+    switch words {
+    case ["workspace"], ["personal"]: file = paths.client(GoogleClientKind(rawValue: words[0])!)
+    case ["agent"]: file = paths.agentClient
+    default: fail("usage: mossmail google-client workspace|personal|agent", .usage)
+    }
+    // The app moves the browser's download here within a few seconds.
+    let end = Date().addingTimeInterval(15)
+    while !FileManager.default.fileExists(atPath: file), Date() < end { Thread.sleep(forTimeInterval: 0.25) }
+    guard FileManager.default.fileExists(atPath: file) else { fail("no client file yet: \(file)", .notFound) }
+    do {
+        let c = try OAuthClientConfig.load(path: file)
+        guard OAuthClientConfig.isDesktopClient(path: file) else {
+            fail("wrong type: web \(c.clientId)\nMOSS Mail needs a client of the type Desktop app", .conflict)
+        }
+        print("type:       Desktop app (installed)\nclient id:  \(c.clientId)\nproject id: \(c.projectId ?? "not in the file")")
+    } catch { fail("mossmail google-client: \(AuthError.badClient(file))", .conflict) }
 }
 
 /// `mossmail filters`: which mail is not on this Mac because the person's own Gmail filters keep it out of the inbox.

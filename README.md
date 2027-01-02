@@ -105,7 +105,7 @@ filters keep out of the inbox · Vim for the text · light, dark and Terminal lo
 
 You need a Mac with Apple silicon, macOS 26 or later, and a Gmail or Google Workspace account. The setup takes about
 five minutes: the **[guide](Guide/guide.md)** has every step with pictures, and the app opens the same guide at the
-step you are on.
+step you are on. Claude Code, Codex or Antigravity can do the Google part for you, if you have Google Chrome.
 
 ## Report a problem
 

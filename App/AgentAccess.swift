@@ -377,8 +377,7 @@ final class AgentAccess: ObservableObject {
         do {
             try DataPaths.makePrivate(DataPaths(root: mail.dataFolder.path).clients)
             try sessions.start(kind: .googleSetup, choice: choice, title: "Agent access setup",
-                               prompt: Self.setupPrompt(AgentGmail(folder: mail.dataFolder, accountId: mail.account?.id ?? "").ownClient, kind: clientKind),
-                               allowedTools: ["Bash(agent-browser:*)"])
+                               prompt: Self.setupPrompt(AgentGmail(folder: mail.dataFolder, accountId: mail.account?.id ?? "").ownClient, kind: clientKind))
             error = nil
         } catch {
             self.error = "the setup agent did not start: \(error)"
@@ -389,7 +388,7 @@ final class AgentAccess: ObservableObject {
         """
         Use the mossmail-google-setup skill (skills/mossmail-google-setup/SKILL.md), part **B. Agent access**: \
         set up MOSS Mail's AI-agent Google client for Google's Gmail MCP server in the same project as MOSS Mail's \
-        own client. This is a **\(kind.rawValue)** account (\(kind.title)). Drive the browser with the agent-browser skill (skills/agent-browser/SKILL.md). The client file \
+        own client. This is a **\(kind.rawValue)** account (\(kind.title)). Drive the browser with `./agent-browser` (skills/agent-browser/SKILL.md). The client file \
         ends up at \(path) (MOSS Mail moves the download there). Stop and ask me whenever Google wants me to sign \
         in, verify, or accept terms. Start by telling me in two lines what you are going to do.
         """
@@ -569,6 +568,7 @@ struct AgentUsageMeter: View {
 /// The agent-access block: on the sign-in step after Google sign-in, and in Settings → Account.
 struct AgentAccessPanel: View {
     @ObservedObject var access: AgentAccess
+    @ObservedObject private var chrome = ChromeCheck.shared
     var showSetupKeys = true
 
     var body: some View {
@@ -589,9 +589,10 @@ struct AgentAccessPanel: View {
             .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
             if !access.hasClient && showSetupKeys {
                 HStack(spacing: 10) {
-                    Text("a  Let an agent set it up").font(Theme.mono(13.5, .semibold)).foregroundStyle(Theme.background)
+                    Text(chrome.installed ? "a  Let an agent set it up" : "a  Get Google Chrome").font(Theme.mono(13.5, .semibold)).foregroundStyle(Theme.background)
                         .padding(.horizontal, 12).padding(.vertical, 6).background(Theme.amber)
-                    Text("about 3 minutes in MOSS Mail's project · it stops when Google needs you")
+                    Text(chrome.installed ? "about 3 minutes in MOSS Mail's project · it stops when Google needs you"
+                         : "an agent can do it, but it needs Chrome, which isn't on this Mac")
                         .font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
                 }
                 Text("OR DO IT YOURSELF").font(Theme.mono(11.5)).foregroundStyle(Theme.faint).padding(.top, 4)

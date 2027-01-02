@@ -2,6 +2,7 @@
 # Gets the tools that ship inside the app (DESIGN.md §43.2, §43.4) into build/vendor, once per version:
 #   tmux/tmux           built from source, linked only against macOS's own libraries
 #   nvim/               Neovim's official Apple Silicon build
+#   agent-browser/      agent-browser's official Apple Silicon build, for the Google setup (§25)
 #   licenses/           their license texts, shown in the app
 # Every download is checked against the SHA-256 below before anything uses it. The app target copies and signs the
 # result (scripts/embed-tools.sh). install.sh and release.sh run this first; it does nothing when all is there.
@@ -16,26 +17,33 @@ UTF8_V=2.12.0     UTF8_SHA=f564011d38b2888d583d510b08e69ffa15aa117155db1b9b49ef1
 # tmux asks for jemalloc on macOS: Apple's calloc doesn't always return cleared memory.
 JEM_V=5.4.0       JEM_SHA=200776fac271093e7c2f21edd6d62657ecd2be578d9328633f2a86bfa6ef4f1d
 NVIM_V=0.12.2     NVIM_SHA=eeddee1009734f9071266e6b1b8a70308cb60cbcc45f5e1c1023adc471450fee
+# The same version as the skill in Skills/agent-browser (SOURCE.md): update both together.
+AB_V=0.20.14      AB_SHA=be7e078f296405fd857cbf335fb6e2e8a683e7abc995e0bf986d055cb5c75fd2
 
-STAMP="tmux $TMUX_V libevent $EVENT_V utf8proc $UTF8_V jemalloc $JEM_V nvim $NVIM_V macos $MIN_MACOS r1"
+STAMP="tmux $TMUX_V libevent $EVENT_V utf8proc $UTF8_V jemalloc $JEM_V nvim $NVIM_V agent-browser $AB_V macos $MIN_MACOS r1"
 [ "$(cat "$OUT/versions" 2>/dev/null)" = "$STAMP" ] && exit 0
-echo "getting tmux $TMUX_V and Neovim $NVIM_V (once per version)…"
+grep -q "package $AB_V " Skills/agent-browser/SOURCE.md || { echo "Skills/agent-browser isn't the skill of agent-browser $AB_V" >&2; exit 1; }
+echo "getting tmux $TMUX_V, Neovim $NVIM_V and agent-browser $AB_V (once per version)…"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 CACHE="$PWD/build/vendor-downloads"
-rm -rf "$OUT"; mkdir -p "$OUT/tmux" "$OUT/licenses" "$CACHE"
+rm -rf "$OUT"; mkdir -p "$OUT/tmux" "$OUT/agent-browser" "$OUT/licenses" "$CACHE"
 
+fetch() { # url sha256 file, named by checksum: a download is kept for the next run
+  [ -f "$3" ] || { curl -fsSL --retry 3 -o "$3.part" "$1" && mv "$3.part" "$3"; }
+  echo "$2  $3" | shasum -a 256 -c - >/dev/null || { rm -f "$3"; echo "checksum mismatch: $1" >&2; exit 1; }
+}
 get() { # url sha256 folder
-  local file="$CACHE/$2.tar.gz"   # named by checksum: a download is kept for the next run
-  [ -f "$file" ] || { curl -fsSL --retry 3 -o "$file.part" "$1" && mv "$file.part" "$file"; }
-  echo "$2  $file" | shasum -a 256 -c - >/dev/null || { rm -f "$file"; echo "checksum mismatch: $1" >&2; exit 1; }
-  mkdir "$WORK/$3"; tar -xf "$file" -C "$WORK/$3" --strip-components 1
+  fetch "$1" "$2" "$CACHE/$2.tar.gz"
+  mkdir "$WORK/$3"; tar -xf "$CACHE/$2.tar.gz" -C "$WORK/$3" --strip-components 1
 }
 get "https://github.com/tmux/tmux/releases/download/$TMUX_V/tmux-$TMUX_V.tar.gz" $TMUX_SHA tmux & p1=$!
 get "https://github.com/libevent/libevent/releases/download/release-$EVENT_V-stable/libevent-$EVENT_V-stable.tar.gz" $EVENT_SHA libevent & p2=$!
 get "https://github.com/JuliaStrings/utf8proc/archive/refs/tags/v$UTF8_V.tar.gz" $UTF8_SHA utf8proc & p3=$!
 get "https://github.com/neovim/neovim/releases/download/v$NVIM_V/nvim-macos-arm64.tar.gz" $NVIM_SHA nvim & p4=$!
 get "https://github.com/jemalloc/jemalloc/releases/download/$JEM_V/jemalloc-$JEM_V.tar.bz2" $JEM_SHA jemalloc & p5=$!
-for p in $p1 $p2 $p3 $p4 $p5; do wait $p; done
+fetch "https://github.com/vercel-labs/agent-browser/releases/download/v$AB_V/agent-browser-darwin-arm64" $AB_SHA "$CACHE/$AB_SHA" & p6=$!
+for p in $p1 $p2 $p3 $p4 $p5 $p6; do wait $p; done
+install -m 755 "$CACHE/$AB_SHA" "$OUT/agent-browser/agent-browser"
 
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 # The SDK goes into the compiler command itself: configure's header checks run it without CFLAGS.
@@ -74,9 +82,11 @@ fi
     LIBUTF8PROC_CFLAGS="-I$PREFIX/include" LIBUTF8PROC_LIBS="$PREFIX/lib/libutf8proc.a"
   make -j8 ) >"$LOG" 2>&1 || { tail -30 "$LOG" >&2; exit 1; }
 cp "$WORK/tmux/tmux" "$OUT/tmux/tmux"; strip "$OUT/tmux/tmux"
-if otool -L "$OUT/tmux/tmux" | tail -n +2 | grep -vE '^\s*/(usr/lib|System)/'; then
-  echo "tmux links against something that isn't part of macOS" >&2; exit 1
-fi
+for tool in tmux/tmux agent-browser/agent-browser; do
+  if otool -L "$OUT/$tool" | tail -n +2 | grep -vE '^\s*/(usr/lib|System)/'; then
+    echo "$tool links against something that isn't part of macOS" >&2; exit 1
+  fi
+done
 
 # The manual and the tutor are left out (the editor opens one draft, nothing else).
 mv "$WORK/nvim" "$OUT/nvim"

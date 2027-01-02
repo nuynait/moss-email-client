@@ -10,7 +10,7 @@ MOSS Mail runs on a Mac with Apple silicon and macOS 26 or later. You need a Gma
 
 ![Drag MOSS Mail to Applications](images/dmg.png)
 
-Everything MOSS Mail needs is inside the app. It does not change your own tmux, Neovim or shell settings.
+Everything MOSS Mail needs is inside the app. It does not change your own tmux, Neovim or shell settings. Two things are up to you: **Claude Code, Codex or Antigravity**, if you want to work with agents, and **Google Chrome**, if an agent should do the Google setup for you.
 
 > The first time you open it, MOSS Mail walks you through the setup. It takes about five minutes, and every step has a **Guide** button that opens the matching part of this page.
 
@@ -46,8 +46,10 @@ The client works only for the Gmail account that made it, so nobody else can use
 
 **A company account and no files?** Make a client for your organization. It is free too.
 
-- **Let an agent set it up**: Claude Code, Codex or Antigravity opens Google Cloud in its own browser window and makes the client. It stops whenever Google needs you. This works for personal Gmail as well.
+- **Let an agent set it up**: Claude Code, Codex or Antigravity opens Google Cloud in its own Chrome window and makes the client. It stops whenever Google needs you. This works for personal Gmail as well.
 - **Show me the steps**: the same steps to do by hand, in about five minutes.
+
+**What the agent needs:** Google Chrome, and one of the three agents, installed and signed in. If Chrome isn't on your Mac, MOSS Mail says so and opens its download page. The agent gets a Chrome window of its own, so your usual browser, its tabs and its sign-ins stay as they are. You sign in to Google in that window yourself. By hand you need neither: any browser works.
 
 ### Sign in
 
@@ -67,7 +69,7 @@ Give the account a short **name**, such as Work or Personal, and a **description
 
 This step is optional. It lets AI agents on your Mac search **all** of your Gmail through MOSS Mail, read-only. Without it, agents can still read the mail that is on this Mac, in every account.
 
-It is a second sign-in, with the second client file. With personal Gmail you make that file with the same Google form, this time with "Use this client for an AI-powered agent" ticked. Agents never see the sign-in itself: they ask MOSS Mail, and MOSS Mail asks Google. When Google wants your approval, the question shows up in the app.
+It is a second sign-in, with the second client file. With personal Gmail you make that file with the same Google form, this time with "Use this client for an AI-powered agent" ticked. An agent can make it for you here too, with Google Chrome as above. Agents never see the sign-in itself: they ask MOSS Mail, and MOSS Mail asks Google. When Google wants your approval, the question shows up in the app.
 
 ### Agent tools
 

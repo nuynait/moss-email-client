@@ -1,11 +1,12 @@
 import AppKit
 import Foundation
+import Combine
 import MossMailCore
 
 /// The browser a browser session drives (DESIGN.md §25). The app opens Google Chrome itself, through Launch
 /// Services like any Mac app, so the person can click and type in it; it gets its own profile and a DevTools port.
-/// Agents never start a browser: `agent-browser.json` in the session's working folder connects every agent-browser
-/// command to this one. That is the same for Claude Code, Codex and Antigravity, and Codex can keep its sandbox.
+/// Agents never start a browser: `./agent-browser` in the session's working folder runs the agent-browser that ships in
+/// the app, connected to this one. That is the same for Claude Code, Codex and Antigravity, and Codex can keep its sandbox.
 enum SessionBrowser {
     /// The profile, in the data folder (`browser/setup`), shared by setup sessions so a Google sign-in survives a
     /// new attempt. Never the person's own Chrome profile.
@@ -53,7 +54,7 @@ enum SessionBrowser {
             try writeAgentConfig(record, port: info.port)
             return info
         }
-        guard let app = browserApp() else {
+        guard let app = chrome else {
             throw BrowserError("Google Chrome is not installed · install it from google.com/chrome")
         }
         let profileDir = profile(record)
@@ -138,19 +139,29 @@ enum SessionBrowser {
         }
     }
 
-    /// `./agent-browser.json` is read by agent-browser from the working folder, before env and flags: every
-    /// command connects to this browser over CDP in its own agent-browser session.
+    /// The tools of a browser session, written at every start (the app may have moved since). `./agent-browser` is the
+    /// app's own, so nobody has to install it and another version on the Mac doesn't matter. It reads
+    /// `agent-browser.json` from the working folder, before env and flags: every command connects to this browser over
+    /// CDP in its own agent-browser session. `./google-client` says what is in a downloaded client file, without its secret.
     private static func writeAgentConfig(_ record: AgentSessionRecord, port: Int) throws {
         let config: [String: String] = ["cdp": String(port), "session": sessionName(record)]
         let data = try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: URL(fileURLWithPath: record.workdir + "/agent-browser.json"))
+        try SessionContext.writeTool("agent-browser", in: record.workdir, about: "the agent-browser in the app, connected to this session's Chrome window", """
+        cd "$(dirname "$0")" || exit 1
+        export AGENT_BROWSER_SOCKET_DIR=\(SessionContext.quoted(AgentSessions.browserSocketDir))
+        exec \(SessionContext.helper("agent-browser")) "$@"
+        """)
+        try SessionContext.writeTool("google-client", in: record.workdir, about: "./google-client workspace | personal | agent", """
+        exec \(SessionContext.helper("mossmail")) google-client "$@" -dataFolderPath \(SessionContext.quoted(DataPaths(sessionWorkdir: record.workdir).root))
+        """)
     }
 
-    private static func browserApp() -> String? {
-        let fm = FileManager.default
-        for path in ["/Applications/Google Chrome.app", NSHomeDirectory() + "/Applications/Google Chrome.app"]
-        where fm.fileExists(atPath: path) { return path }
-        return nil
+    /// Google Chrome on this Mac. Only Chrome: the setup is tested with it. Tests: `-chromePath <app>` looks there instead.
+    static var chrome: String? {
+        (UserDefaults.standard.string(forKey: "chromePath").map { [$0] }
+            ?? ["/Applications/Google Chrome.app", NSHomeDirectory() + "/Applications/Google Chrome.app"])
+            .first { FileManager.default.fileExists(atPath: $0) }
     }
 
     private static func terminate(_ pid: Int32) {
@@ -199,5 +210,34 @@ enum SessionBrowser {
                 connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
             }
         }
+    }
+}
+
+/// Whether the setup agent has its browser. The setup screens say it before an agent starts, and offer the download
+/// (DESIGN.md §25). Looked up again whenever the person comes back to the app, so no timer runs.
+@MainActor
+final class ChromeCheck: ObservableObject {
+    static let shared = ChromeCheck()
+    static let page = URL(string: "https://www.google.com/chrome/")!
+    @Published private(set) var installed = SessionBrowser.chrome != nil
+    private var back: AnyCancellable?
+
+    private init() {
+        back = NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
+    }
+
+    private func look() {
+        let now = SessionBrowser.chrome != nil
+        if now != installed { installed = now }
+    }
+
+    /// True when Chrome is here. Otherwise its download page opens, and no agent starts.
+    func readyOrDownload(_ mail: MailController) -> Bool {
+        look()
+        if installed { return true }
+        AppLog.info("session", "setup agent not started: no Google Chrome")
+        if mail.previewOnly { mail.notice = "preview: would open \(Self.page.absoluteString)" } else { NSWorkspace.shared.open(Self.page) }
+        return false
     }
 }

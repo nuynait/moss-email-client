@@ -537,7 +537,7 @@
 				0966719C5A0328012189C8DB /* Resources */,
 				1373448083F32267838C68AA /* Frameworks */,
 				46AC351F5310B835AE82B60E /* Embed Dependencies */,
-				496EFE5D0519E4B8CF0DFE42 /* Embed tmux and Neovim */,
+				F61F0580006CB4A70C78E883 /* Embed tmux, Neovim and agent-browser */,
 				F904142E1CA72BF558FF8138 /* Sign Sparkle's helpers */,
 			);
 			buildRules = (
@@ -613,7 +613,7 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		496EFE5D0519E4B8CF0DFE42 /* Embed tmux and Neovim */ = {
+		F61F0580006CB4A70C78E883 /* Embed tmux, Neovim and agent-browser */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -626,15 +626,17 @@
 				"$(SRCROOT)/scripts/vendor.sh",
 				"$(SRCROOT)/Licenses",
 				"$(SRCROOT)/Licenses/neovim-libraries.txt",
+				"$(SRCROOT)/Licenses/agent-browser-libraries.txt",
 				"$(SRCROOT)/Licenses/sparkle.txt",
 				"$(SRCROOT)/Licenses/swiftterm.txt",
 			);
-			name = "Embed tmux and Neovim";
+			name = "Embed tmux, Neovim and agent-browser";
 			outputFileListPaths = (
 			);
 			outputPaths = (
 				"$(DERIVED_FILE_DIR)/embed-tools.stamp",
 				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/tmux",
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/agent-browser",
 				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/nvim/bin/nvim",
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -55,7 +55,7 @@ The mainline is `master`. Use Conventional Commits (`feat:`, `fix:`, `docs:`,
 - Gmail REST API with OAuth 2.0 (loopback redirect + PKCE). Tokens live in
   the data folder (`accounts/<id>/auth`, readable only by the Mac user), never in git.
 - Vim editing (off by default) and agent sessions (`claude`, `codex`, `agy`)
-  use the app's own Neovim and tmux, never the person's (DESIGN.md §43.2–43.4).
+  use the app's own Neovim, tmux and agent-browser, never the person's (DESIGN.md §43.2–43.4, §25).
   `scripts/vendor.sh` builds or downloads them once into `build/vendor` (pinned
   checksums); a build phase copies and signs them.
 - Hands-on tests: `scripts/ui-test.sh` with a made-up mailbox
@@ -113,6 +113,14 @@ Claude Code; DESIGN.md §25). `Skills/mossmail-wake-up` is MOSS Mail's own
 wake-up (the `./wake-me` script and the app's popup); it must never depend on
 anything outside the app.
 `Skills/agent-browser` is an unchanged copy from the agent-browser package
-(Apache-2.0, LICENSE kept); refresh it with
-`scripts/update-agent-browser-skill.sh`. Edit `Skills/mossmail-google-setup`
+(Apache-2.0, LICENSE kept). The program itself ships in the app too
+(`Contents/Helpers/agent-browser`, pinned in `scripts/vendor.sh`) and must be the
+same version as the skill. To update: raise both numbers in `vendor.sh`, run
+`scripts/update-agent-browser-skill.sh`, renew `Licenses/agent-browser-libraries.txt`
+and try the browser test below with all three agents.
+A session's own tools are small scripts in its working folder (`./agent-browser`,
+`./google-client`, `./wake-me`, `./library-repair`), so a skill never needs anything
+installed on the Mac: no Node, Python or Homebrew. Browser test:
+`-testAgentSession claude|codex|antigravity -testAgentPrompt browser` with a made-up
+library. Edit `Skills/mossmail-google-setup`
 when Google Cloud Console changes.

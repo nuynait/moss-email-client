@@ -1,7 +1,7 @@
 ---
 name: mossmail-google-setup
 description: Set up the Google OAuth clients MOSS Mail (a native Mac Gmail app) signs in with, by driving Google Cloud Console in a browser with agent-browser. Part A is the app's own client (Workspace or personal Gmail account); part B is the AI-agent client for Google's Gmail MCP server (agent access). Stops and asks the user whenever Google wants them to sign in, verify or accept terms. Use when MOSS Mail's Login screen or its Agent access step started this session, or when someone asks to set up MOSS Mail's Google client or agent access.
-allowed-tools: Bash(agent-browser:*), Bash(npx agent-browser:*)
+allowed-tools: Bash(./agent-browser:*), Bash(./google-client:*), Bash(./wake-me:*)
 ---
 
 # MOSS Mail · Google client setup
@@ -52,38 +52,39 @@ wake the user (rule 1): something is wrong.
    confirm their password, or accept terms of service. Wake them (skill mossmail-wake-up, `./wake-me --browser
    "<what is on screen and exactly what to do>"`), then end your turn and wait for their reply (often "done"). Never type a password or a code, never read one out of the page, and never
    ask the user to paste one into the chat.
-2. Never print, paste, log or commit the client secret. Do not `cat` the downloaded JSON; check it with the
-   Python one-liner below, which prints only the client type and id. While Google's **OAuth client created** dialog
+2. Never print, paste, log or commit the client secret. Do not `cat` or open the downloaded JSON; check it with
+   `./google-client`, which prints only the client's type, id and project. While Google's **OAuth client created** dialog
    is open, take **no snapshot, screenshot or page text**: the secret is on the page, also in a button's label.
 3. Change nothing else in the user's Google Cloud: no deleting, no IAM changes, no other APIs, no other
    projects. Create one project at most, and none when the user names one to use.
-4. Take a snapshot before every click (`agent-browser snapshot -i`) and click by ref. Console pages change;
+4. Take a snapshot before every click (`./agent-browser snapshot -i`) and click by ref. Console pages change;
    read labels rather than trusting the paths below word for word.
-5. Ask before installing anything.
+5. Install nothing. All you need is in your working folder (`./agent-browser`, `./google-client`, `./wake-me`); they come
+   with MOSS Mail. The Mac may have no Python, Node or Homebrew, so don't use them.
 6. Everything happens inside MOSS Mail's agent pane. Never ask the user to run a command, open Terminal or start
    anything themselves: run it yourself. When something fails, try the fallbacks below; if none works, stop and
    say what failed (with the error) and what the user can do in the pane.
 
 ## Browser
 
-**Started by MOSS Mail** (an `agent-browser.json` is in your working folder): the app has already opened a
-Google Chrome window for this session, with its own profile (never the user's everyday Chrome). That file
-connects every `agent-browser` command to that window. Run plain commands from the working folder:
+MOSS Mail has already opened a Google Chrome window for this session, with its own profile (never the user's everyday
+Chrome). `./agent-browser` in your working folder is the agent-browser that comes with MOSS Mail, connected to that
+window. Run it from the working folder. Where the agent-browser skill writes `agent-browser …` or `npx agent-browser …`,
+it is `./agent-browser …` here:
 
 ```bash
-agent-browser open https://console.cloud.google.com/
-agent-browser snapshot -i
+./agent-browser open https://console.cloud.google.com/
+./agent-browser snapshot -i
 ```
 
 - Never pass `--headed`, `--profile`, `--session`, `--cdp` or `--auto-connect`; never start Chrome or another
-  browser yourself; never run `agent-browser close` (the user signs in in that window).
-- If agent-browser cannot connect, the user closed the window: ask them to press `b` in MOSS Mail to open it
-  again, then retry.
+  browser yourself; never run `./agent-browser close` (the user signs in in that window).
+- If it cannot connect, the user closed the window: ask them to press `b` in MOSS Mail to open it again, then retry.
 
-**Run outside MOSS Mail** (no `agent-browser.json`): use a headed browser with a persistent profile,
-`agent-browser --headed --profile <data folder>/browser/setup open https://console.cloud.google.com/`.
-If `agent-browser` is missing, ask the user, then install it (`brew install agent-browser` or
-`npm i -g agent-browser`).
+**Run outside MOSS Mail** (no `./agent-browser` in the working folder): this works only on a Mac with MOSS Mail and Google
+Chrome. Use the app's own programs, in `/Applications/MOSS Mail.app/Contents/Helpers/`: `agent-browser`, with
+`--headed --profile <data folder>/browser/setup` on the first `open`, and `mossmail google-client <kind>` for
+`./google-client <kind>`.
 
 The first page will be Google's sign-in. **Stop (rule 1)**: wake the user with the mossmail-wake-up skill,
 `./wake-me --browser "Sign in to Google in the setup Chrome window with your <kind> account, then press Send done."`,
@@ -91,7 +92,7 @@ then end your turn and wait. The window is a normal Chrome window: they click an
 every later stop (verification, terms, the admin step), and wake them once more when the client file is saved.
 (Personal Gmail: open the form from "Steps for personal Gmail" first, so the sign-in leads straight to it.)
 
-**If agent-browser fails** (a socket, connection or permission error): report the exact error and stop. Do not
+**If `./agent-browser` fails** (a socket, connection or permission error): report the exact error and stop. Do not
 work around it outside the app.
 
 **If Google refuses the sign-in** ("This browser or app may not be secure", or a loop back to sign-in): guide the
@@ -106,7 +107,7 @@ warning, and the sign-in doesn't end after 7 days. Tested with MOSS Mail's scope
 1. Open the form, with Google's own parameters that fill it in:
 
    ```bash
-   agent-browser open "https://console.cloud.google.com/auth/overview/personal?apis=ws&clientType=desktop"
+   ./agent-browser open "https://console.cloud.google.com/auth/overview/personal?apis=ws&clientType=desktop"
    ```
 
    Google asks for the sign-in first (rule 1). It must be **the Gmail account MOSS Mail will read**: no other account
@@ -123,11 +124,11 @@ warning, and the sign-in doesn't end after 7 days. Tested with MOSS Mail's scope
    `./wake-me --browser "In the setup Chrome window: read Google's data policy, tick 'I agree', press Continue, then press Download JSON in the window that opens. Google shows it only once. Then press Send done."`
 
    End your turn and wait. Do not look at the page until they reply (rule 2).
-4. Check the file as in "Check the file" below. The download goes the same way as for a workspace client: MOSS Mail
+4. Check the file: `./google-client personal`. The download goes the same way as for a workspace client: MOSS Mail
    moves it to `<data folder>/clients/personal.json` by itself. No file means the window was closed before the
    download: open the form again, pick the same project, make one more client (**MOSS Mail Mac 2**), delete nothing.
 5. Check that the Gmail API is on: https://console.cloud.google.com/apis/library/gmail.googleapis.com?project=<id>
-   (`project_id` from the client file, read with Python, never by printing the file). **Manage** means it is on.
+   (the project id that `./google-client personal` prints). **Manage** means it is on.
    **Enable** means the form didn't turn it on: pressing it accepts Google's API terms, so wake the user to press it.
 
 Then go to "Finish".
@@ -212,7 +213,7 @@ https://console.cloud.google.com/auth/clients → **Create client**:
 - Create. Google now shows the **OAuth client created** dialog. The client secret is shown only in this dialog,
   never again: **do not navigate away, reload or close it** until the JSON is saved.
 - Click **Download JSON** by its name, without a snapshot (rule 2):
-  `agent-browser find role button click --name "Download JSON"`. Never use `agent-browser download`: on MOSS Mail's
+  `./agent-browser find role button click --name "Download JSON"`. Never use `./agent-browser download`: on MOSS Mail's
   browser it saves nowhere.
 - Started by MOSS Mail: the browser saves the file in the data folder's `tmp/downloads/`, and MOSS Mail moves it
   to `<data folder>/clients/<kind>.json` within a few seconds by itself (exact paths: your AGENTS.md). Do not
@@ -223,16 +224,14 @@ https://console.cloud.google.com/auth/clients → **Create client**:
 
 ### 6. Check the file
 
-Wait up to 15 seconds for the file, then check it (prints only the type and the client id):
-
 ```bash
-f="<client file path from your AGENTS.md or prompt>"
-for i in $(seq 1 15); do [ -f "$f" ] && break; sleep 1; done
-python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); k="installed" if "installed" in d else "web"; print(k, d[k]["client_id"])' "$f"
+./google-client workspace
 ```
 
-The check must print `installed <id>.apps.googleusercontent.com`. `web` means the wrong application type:
-create a Desktop app client instead. If the file never appears, wake the user: the download did not happen.
+It waits up to 15 seconds for the file, then prints the client's type, client id and project id, never the secret.
+
+It must say `Desktop app (installed)`. `wrong type: web` means the wrong application type: create a Desktop app client
+instead. `no client file yet` means the download did not happen: wake the user.
 
 Outside MOSS Mail only, first move the download into place:
 
@@ -287,8 +286,8 @@ too, so there is no API page and no scope to add.
 
 1. Open `https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp&clientType=desktop&isAgent=true`,
    signed in with the same Google account as in part A.
-2. **Select Project**: the project of the app's own client (match `project_id` from
-   `<data folder>/clients/personal.json`, read with Python). Application type **Desktop app**, name **MOSS Mail
+2. **Select Project**: the project of the app's own client (the project id that
+   `./google-client personal` prints). Application type **Desktop app**, name **MOSS Mail
    Agent**, **Use this client for an AI-powered agent** ticked. Leave the policy box and Continue to the user.
 3. Wake the user for the same three clicks as in part A (agree, Continue, Download JSON), and quote the terms above.
 4. Go on with steps 5 and 6 below: check `agent.json`, then the read-only sign-in.
@@ -298,8 +297,7 @@ https://console.cloud.google.com/apis/library/gmailmcp.googleapis.com?project=<i
 
 ### Workspace account
 
-Find the project id in `<data folder>/clients/workspace.json`: `project_id`, read with Python, never by printing the
-file.
+`./google-client workspace` prints the project id.
 
 1. **Gmail MCP API**: https://console.cloud.google.com/apis/library/gmailmcp.googleapis.com?project=<id>. If it
    shows **Manage** / **Disable API**, it is already on: skip. Otherwise stop and ask (terms above), then
@@ -315,7 +313,7 @@ file.
    moves it to `<data folder>/clients/agent.json` by itself, because its client id differs from the app's own.
    Outside MOSS Mail: `mossmail gmail signin --client ~/Downloads/client_secret_<id>.json`, then delete the
    download (the copy in the data folder is the one used).
-5. Check `<data folder>/clients/agent.json` with the Python line from part A step 6 (`installed <id>`).
+5. Check the file: `./google-client agent` must say `Desktop app (installed)`.
 6. Tell the user to press `↩` in MOSS Mail's Agent access step: Google's consent page opens (read-only, the
    user clicks Allow themselves), then MOSS Mail tests the connection.
 

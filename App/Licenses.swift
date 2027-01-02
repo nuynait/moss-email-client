@@ -13,7 +13,8 @@ extension GuideDoc {
         ("jemalloc", "Used by tmux. BSD license.", "https://jemalloc.net", "jemalloc"),
         ("Sparkle", "Finds and installs updates. MIT license, with others for the parts it contains.", "https://sparkle-project.org", "sparkle"),
         ("SwiftTerm", "Draws the agents' terminal and the editor. MIT license.", "https://github.com/migueldeicaza/SwiftTerm", "swiftterm"),
-        ("agent-browser", "The skill with which an agent drives a browser during the setup. Apache License 2.0.", "https://github.com/vercel-labs/agent-browser", "agent-browser"),
+        ("agent-browser", "How an agent works in Chrome during the setup. Apache License 2.0.", "https://github.com/vercel-labs/agent-browser", "agent-browser"),
+        ("In agent-browser", "Libraries inside agent-browser's official build.", "https://github.com/vercel-labs/agent-browser", "agent-browser-libraries"),
         ("IBM Plex", "The typeface of the Terminal look. SIL Open Font License 1.1.", "https://github.com/IBM/plex", "ibm-plex"),
     ]
 

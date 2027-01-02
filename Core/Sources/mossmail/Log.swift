@@ -15,7 +15,7 @@ func exit(_ code: Int32) -> Never {
 }
 
 func logThisCommand(_ args: [String], folder: DataFolder) {
-    let commands: Set = ["status", "init", "filters", "draft", "send", "gmail", "search", "thread", "threads", "local", "launch",
+    let commands: Set = ["status", "init", "google-client", "filters", "draft", "send", "gmail", "search", "thread", "threads", "local", "launch",
                          "signatures", "contacts", "attachments", "writing", "fetch", "track", "untrack", "mark"]
     guard let first = args.first, commands.contains(first) else { return }
     let second: Set = ["create", "update", "show", "list", "versions", "version", "rollback", "status", "delete", "search", "thread", "call",

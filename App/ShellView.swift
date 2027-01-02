@@ -414,7 +414,7 @@ struct BottomBar: View {
             if access.signingIn { KeyHint("esc", label: "cancel sign-in") }
             else if access.signedIn { KeyHint("↩", label: "continue"); KeyHint("t", label: "test again") }
             else if access.hasClient { KeyHint("↩", label: "sign in for agents") }
-            else { KeyHint("a", label: "setup agent"); KeyHint("i", label: "import client"); KeyHint("o", label: access.clientKind == .workspace ? "Cloud Console" : "Google’s page") }
+            else { SetupAgentHint(); KeyHint("i", label: "import client"); KeyHint("o", label: access.clientKind == .workspace ? "Cloud Console" : "Google’s page") }
             KeyHint("s", label: access.signedIn ? "done" : "skip")
         } else if model.versionsView != nil || model.draftPicker != nil {
             Text("drafts · versions").font(Theme.mono(12.5)).foregroundStyle(Theme.dimmer)
@@ -598,6 +598,13 @@ private struct TerminalHints: View {
     }
 }
 
+/// `a` on the setup's steps: without Chrome it opens the download page.
+struct SetupAgentHint: View {
+    @ObservedObject private var chrome = ChromeCheck.shared
+
+    var body: some View { KeyHint("a", label: chrome.installed ? "setup agent" : "get Chrome") }
+}
+
 /// Login screen hints; follows the setup model so they change with `w` / `p` and when a client file appears.
 struct LoginHints: View {
     @ObservedObject var setup: GoogleClientSetup
@@ -609,7 +616,7 @@ struct LoginHints: View {
             if setup.hasClient {
                 KeyHint("↩", label: "sign in with Google")
             } else {
-                KeyHint("a", label: sessions.session(kind: .googleSetup).map(sessions.isLive) == true ? "focus agent" : "setup agent")
+                if sessions.session(kind: .googleSetup).map(sessions.isLive) == true { KeyHint("a", label: "focus agent") } else { SetupAgentHint() }
                 KeyHint("i", label: "import client"); KeyHint("o", label: setup.kind == .workspace ? "Cloud Console" : "Google’s page")
                 KeyHint("y", label: "copy path")
             }

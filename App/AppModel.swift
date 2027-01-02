@@ -603,9 +603,8 @@ final class AppModel: ObservableObject {
                                    prompt: d.string(forKey: "testAgentPrompt") == "wake"
                                        ? "Wake test: follow skills/mossmail-wake-up/SKILL.md. Wake me with --browser and the message: Wake test from the setup agent. Then wait for my reply and answer with exactly one line: wake test ok: <my reply>."
                                        : d.string(forKey: "testAgentPrompt") == "browser"
-                                       ? "Browser test: follow the browser rules in your AGENTS.md or CLAUDE.md. Open https://example.com with agent-browser, read the page title, then reply with exactly one line: browser test ok: <title>. Do nothing else."
-                                       : "Reply with exactly one line: pane test ok, and name the skills listed in your AGENTS.md or CLAUDE.md. Use no tools.",
-                                   allowedTools: ["Bash(agent-browser:*)"])
+                                       ? "Browser test: follow the browser rules in your AGENTS.md or CLAUDE.md, and the agent-browser skill. Open https://example.com, take a snapshot, click its link and read the title of the page that opens. Then check the personal client file. Reply with exactly one line: browser test ok: <title> · <project id>. Do nothing else."
+                                       : "Reply with exactly one line: pane test ok, and name the skills listed in your AGENTS.md or CLAUDE.md. Use no tools.")
             } catch {
                 mail.notice = "test session: \(error)"
             }
@@ -1921,13 +1920,7 @@ final class AppModel: ObservableObject {
             if !setup.hasClient {
                 switch chars {
                 case "i": setup.importClient(); return true
-                case "a":
-                    let sessions = mail.sessions
-                    agentPicker = AgentPicker(title: "Google client setup · \(setup.kind.title)") { choice in
-                        if let old = sessions.session(kind: .googleSetup) { sessions.delete(old) }
-                        setup.startAgent(sessions: sessions, choice: choice)
-                    }
-                    return true
+                case "a": startClientSetupAgent(); return true
                 case "o": setup.openConsole(); return true
                 case "y": setup.copyPath(); mail.notice = "path copied"; return true
                 default: if isReturn { setup.check(); return true }
@@ -2732,11 +2725,7 @@ final class AppModel: ObservableObject {
         case "t": access.test(); return true
         case "a":
             if let agent = sessions.session(kind: .googleSetup), sessions.isLive(agent) { _ = AgentFocus.toggle(in: NSApp.keyWindow); return true }
-            guard !access.hasClient else { return true }
-            agentPicker = AgentPicker(title: "Agent access setup · Gmail MCP client") { choice in
-                if let old = sessions.session(kind: .googleSetup) { sessions.delete(old) }
-                access.startSetupAgent(sessions: sessions, choice: choice)
-            }
+            startAgentAccessSetupAgent()
             return true
         default: break
         }

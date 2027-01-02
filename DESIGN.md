@@ -1448,7 +1448,8 @@ exclude overlay on `E`. The user's own Gmail filters do that now: §43.5.
   (`<data folder>/browser/setup`, never the person's Chrome) and a free
   DevTools port, and writes `work/agent-browser.json`
   (`{"cdp": port, "session": "mm<last 4 of id>"}`), which agent-browser reads
-  from the working folder before env and flags. So every agent drives the
+  from the working folder before env and flags, and `work/agent-browser`, the
+  script agents run (next point). So every agent drives the
   same window, and Codex stays in its sandbox (network on, writable: socket
   folders, client folder, Downloads). Why: a Chrome started by an agent
   inherits that agent's process context. On 2026-12-10, Codex reused an old
@@ -1459,6 +1460,23 @@ exclude overlay on `E`. The user's own Gmail filters do that now: §43.5.
   `~/.agent-browser` when the agent's shell drops `AGENT_BROWSER_SOCKET_DIR`,
   as Codex does). Verified 2026-12-10 with all three agents: example.com read
   with no approval prompts; delete left nothing running.
+- **Nothing to install for the setup agent, except Chrome** (user decision
+  2027-01-01). Before, the app shipped only the agent-browser skill and the
+  setup silently needed agent-browser (so Homebrew or Node) and Python. Now:
+  - agent-browser itself is in the app (`Contents/Helpers/agent-browser`, the
+    official build with a pinned checksum, 6 MB, same version as the skill).
+    `./agent-browser` in the working folder runs it, so a session doesn't
+    depend on the PATH and never uses another version on the Mac. Claude may
+    run `./agent-browser` and `./google-client` without asking, and no other
+    agent-browser.
+  - `./google-client workspace|personal|agent` (`mossmail google-client`)
+    checks the downloaded client file: type, client id and project id, never
+    the secret. It replaces the Python lines of the skill.
+  - Chrome is checked before an agent starts (`ChromeCheck`), on the client
+    step and the agent-access step, in both looks. Without it the button says
+    **Get Google Chrome** and `a` opens its download page; coming back to the
+    app looks again. Other browsers don't count. By hand, any browser works,
+    and the guide says so.
 - **Downloads from the setup browser**: before Chrome starts, the app sets the
   profile's download folder to `<data folder>/tmp/downloads` (0700,
   no prompt). `GoogleClientSetup` moves the newest Desktop-client JSON from
@@ -1505,7 +1523,7 @@ exclude overlay on `E`. The user's own Gmail filters do that now: §43.5.
   explains in the pane.
 - **First kind: the Google setup agent** on the Login screen: `a` opens the
   picker, then the agent in a pane to the right of the steps; Claude may run
-  agent-browser without asking.
+  `./agent-browser` without asking.
 - Still to build in phase 6: thread sessions, the app agent, summaries, the
   Session Center list, Codex/Antigravity, limits.
 
