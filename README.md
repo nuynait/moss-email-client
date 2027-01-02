@@ -55,12 +55,18 @@ answer, whatever it is working on, even while the app is closed:
 
 One button installs the skill for all of them. You don't need to set up a Gmail MCP server in any agent.
 
-**Nothing leaves without you.** When a session wants to send, MOSS Mail shows you the whole email. Press `↩` to send it,
-and you still have ten seconds to undo.
+**Nothing leaves without you.** When a session wants to send, MOSS Mail shows you the whole email. Press `⌘↩` to send
+it, and you still have ten seconds to undo. A plain `↩` never sends.
 
 <p align="center">
   <img src="docs/images/send.webp" width="640" alt="Codex asks to send an email: recipient, subject and full text, with Don't send, Edit first and Send">
 </p>
+
+## All your accounts, one list
+
+Add as many Gmail and Google Workspace accounts as you like. `⌘1` to `⌘9` switch between them, and `⌘0` shows the mail of
+all of them in one list. A reply always goes out from the account the mail came to, and agents know what each account is
+for.
 
 ## No server in between
 
@@ -79,8 +85,11 @@ command by name, and `?` shows them all:
 
 ## Search is instant
 
-- **This Mac:** results appear with every letter, also offline.
-- **All of Gmail:** one more key, `⇧↩`.
+`⌘F` or `/` opens the same small panel everywhere:
+
+- **This page:** marks every match in the list, in the open email or in your draft.
+- **All mail:** press `tab`. `↩` searches the mail on this Mac, also offline, and `⇧↩` all of Gmail.
+- **All accounts:** `⌘⇧F`, from anywhere.
 - **An agent:** for when you only remember what it was about.
 
 ## One look at the menu bar
