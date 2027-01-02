@@ -243,7 +243,7 @@ final class MailMenuController: NSObject, NSMenuItemValidation {
                               MenuCommand(spec: nil, bare: false, applies: { $0.hub.stage == .open }, run: { $0.hub.step(1) })))
             m.addItem(.separator())
             m.addItem(command("Search All Accounts", key: "f", mods: [.command, .shift],
-                              MenuCommand(spec: nil, bare: false, applies: { $0.noDialog && $0.mail.accountState == .ready },
+                              MenuCommand(spec: nil, bare: false, applies: { $0.noDialog && $0.mail.accountState == .ready && !$0.nameStep },
                                           run: { $0.hub.openGlobalSearch() })))
             m.addItem(.separator())
         }
@@ -310,7 +310,7 @@ extension AppModel {
             if (w.firstResponder as? NSTextView)?.isEditable == true { return false }
             if w.firstResponder is VimTerminalView || w.firstResponder is AgentTerminalView { return false }
         }
-        return noDialog && mail.accountState == .ready && !isPaused
+        return noDialog && mail.accountState == .ready && !isPaused && !onSetupPage
     }
 
     /// A list tab or a thread (where the mail keys work).

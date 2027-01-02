@@ -193,7 +193,7 @@ final class MailPalette: ObservableObject {
             out.append(Command(id: id, title: title, icon: icon, key: key, section: s, keywords: keywords, checked: checked, run: run))
         }
 
-        let ready = m.mail.accountState == .ready && !m.isPaused
+        let ready = m.mail.accountState == .ready && !m.isPaused && !m.nameStep
         if m.canShowFiltered {
             key(m.filteredShown ? "Hide filtered-out mail" : "Show filtered-out mail", "line.3.horizontal.decrease.circle", "f", .actions,
                 "gmail filter robots not downloaded skipped")

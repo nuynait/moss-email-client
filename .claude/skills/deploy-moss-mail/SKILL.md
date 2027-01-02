@@ -81,6 +81,20 @@ no file names. The app shows this text next to the update, and GitHub on the rel
 git commit -am "chore(release): 1.0.2" && git push
 ```
 
+Then open a library of the version before with the new code, in both looks. People update from that, and nothing else
+tests it: 1.0.3 almost went out with an invisible page that took every key. It needs the test copy of the app
+(`AGENTS.md`, "Hands-on tests"); `$T` is an empty temporary folder:
+
+```sh
+git worktree add --detach $T/old "$(git describe --tags --abbrev=0 --match 'v*')"
+(cd $T/old/Core && swift run demo-mailbox $T/library)      # one library for each look
+UITEST_DATA=$T/library scripts/ui-test.sh <steps> $T/out -look mail -testLibrary YES     # then -look terminal
+git worktree remove --force $T/old
+```
+
+Take a picture first, answer what it asks, press a few mail keys, and look at the pictures. The mail files have to be the
+same before and after.
+
 ## 4. Build
 
 ```sh

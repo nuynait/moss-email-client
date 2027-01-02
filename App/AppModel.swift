@@ -585,7 +585,7 @@ final class AppModel: ObservableObject {
     /// `u` would undo here: no dialog, no setup, no Settings.
     var takesUndo: Bool {
         if case .settings = screen { return false }
-        return noDialog && mail.accountState == .ready && !agentStep && !paletteOpen && !showHelp && imagePreview == nil
+        return noDialog && mail.accountState == .ready && !onSetupPage && !paletteOpen && !showHelp && imagePreview == nil
     }
 
     private func applyAgentTestArguments() {

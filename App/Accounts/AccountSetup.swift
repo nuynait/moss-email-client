@@ -21,6 +21,16 @@ extension AppModel {
         return AccountHub.changesLibrary || nameFormShown
     }
 
+    /// A page of the setup is in the place of the mail, also for an account that works already: its name after an update
+    /// from a version that didn't ask for one, or agent access.
+    var onSetupPage: Bool { nameStep || agentStep }
+
+    /// Why it asks: after the sign-in, or after an update from a version with one account only.
+    var nameReason: String {
+        mail.accountState == .ready ? "MOSS Mail can have several accounts now, so each gets a name. Agents read the name and the description too."
+            : "\(mail.account?.email ?? "The account") is signed in. Agents read the name and the description too."
+    }
+
     /// The form keeps what was typed while another account is on screen.
     var nameForm: AccountForm? {
         guard let a = mail.account else { return nil }
@@ -61,7 +71,7 @@ struct MailNameStep: View {
     var body: some View {
         MailStepBody {
             AccountFormHero(form: form, title: "What is this account for?",
-                            text: "\(form.email) is signed in. Agents read the name and the description too.")
+                            text: model.nameReason)
             AccountFormFields(form: form)
         } footer: {
             MailFinishLater()
@@ -116,7 +126,7 @@ struct TerminalNameStep: View {
         CenteredPanel(width: 860) {
             Text("NAME").font(Theme.mono(15, .semibold)).foregroundStyle(Theme.amber).kerning(1)
             Text("What is this account for?").font(Theme.mono(18, .medium)).foregroundStyle(Theme.bright)
-            Text("\(form.email) is signed in · agents read the name and the description too").font(Theme.mono(13)).foregroundStyle(Theme.dim)
+            Text(model.nameReason).font(Theme.mono(13)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
             TerminalAccountForm(form: form).padding(.vertical, 4)
             HStack(spacing: 14) {
                 Text("↩  Continue").font(Theme.mono(14, .semibold)).foregroundStyle(Theme.background)

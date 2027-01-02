@@ -152,7 +152,7 @@ struct TopBar: View {
             TerminalAccountSwitcher()
             HStack(spacing: 4) {
                 ForEach(Array(AppModel.tabNames.enumerated()), id: \.offset) { i, name in
-                    let selected = model.currentTab == i + 1 && !isSettings
+                    let selected = model.currentTab == i + 1 && !isSettings && !model.onSetupPage
                     let count = tabCount(i + 1)
                     Group {
                         if i == 7 { TerminalSearchTabLabel(results: model.results, on: selected) }
@@ -163,10 +163,10 @@ struct TopBar: View {
                         .padding(.horizontal, 10).padding(.vertical, 3)
                         .background(selected ? Theme.amber : .clear)
                         .lineLimit(1).fixedSize()
-                        .onTapGesture { if !model.isPaused, mail.accountState == .ready { model.goTab(i + 1) } }
+                        .onTapGesture { if !model.isPaused, mail.accountState == .ready, !model.onSetupPage { model.goTab(i + 1) } }
                 }
             }
-            .opacity(model.isPaused || mail.accountState != .ready ? 0.35 : 1)
+            .opacity(model.isPaused || mail.accountState != .ready || model.onSetupPage ? 0.35 : 1)
             Spacer(minLength: 12)
             UpdateReady()
             status.font(Theme.mono(13)).lineLimit(1).layoutPriority(-1)

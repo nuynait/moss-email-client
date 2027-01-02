@@ -2403,6 +2403,9 @@ When a new version of the app stores something differently, a **step** (migratio
 | 3 | the Google client file that an account signs in with into its own `auth/` | background, optional |
 | 4 | asks for a name and a description of every account | page, required |
 
+The page of step 4 takes the place of the mail until it is answered, in both looks (`onSetupPage`); the tabs, menus and
+mail keys wait. An account that works already gets a setup page without the row of steps, and the text says why it asks.
+
 Format 1 is the library before there were steps (1.0.0 to 1.0.2).
 
 ## 46. Several accounts (user decision, 2026-12-30)

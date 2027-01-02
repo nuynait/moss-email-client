@@ -76,7 +76,7 @@ struct MailShell: View {
     @ViewBuilder private var content: some View {
         if case .settings = model.screen {
             MailSettingsInline()
-        } else if !folder.state.isReady || mail.accountState != .ready || model.agentStep {
+        } else if !folder.state.isReady || mail.accountState != .ready || model.onSetupPage {
             MailSetupContent()
         } else {
             MailWorkspace(peek: model.peek)
@@ -126,7 +126,7 @@ struct MailTitleBar: View {
         .overlay(alignment: .bottom) { Rectangle().fill(MS.line).frame(height: 1) }
     }
 
-    private var ready: Bool { folder.state.isReady && mail.accountState == .ready && !model.agentStep }
+    private var ready: Bool { folder.state.isReady && mail.accountState == .ready && !model.onSetupPage }
 
     private var isSettings: Bool { if case .settings = model.screen { return true }; return false }
 

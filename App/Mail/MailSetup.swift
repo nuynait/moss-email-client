@@ -163,8 +163,10 @@ struct MailSetupSteps: View {
     }
 }
 
-/// A setup card: the steps, the step's content, and the setup agent's pane beside it while one exists.
+/// A setup card: the steps, the step's content, and the setup agent's pane beside it while one exists. An account that
+/// works already gets the one page without the steps: nothing else is ahead.
 struct MailSetupFrame<Content: View>: View {
+    @EnvironmentObject private var mail: MailController
     let step: SetupStep
     @ObservedObject var sessions: AgentSessions
     var showsAgent = true
@@ -174,7 +176,7 @@ struct MailSetupFrame<Content: View>: View {
         let agent = showsAgent ? sessions.session(kind: .googleSetup) : nil
         HStack(spacing: 18) {
             VStack(spacing: 0) {
-                MailSetupSteps(step: step)
+                if mail.accountState != .ready { MailSetupSteps(step: step) }
                 content()
             }
             .frame(width: agent == nil ? 860 : 600)
@@ -1445,7 +1447,7 @@ extension AppModel {
 
 #if DEBUG
 extension MailPreviewHooks {
-    /// `-startSetup opening|login|login-agent-way|login-steps|api-off|failed|signin|agent|agent-steps|tools|filters|download`: a setup
+    /// `-startSetup opening|login|login-agent-way|login-steps|api-off|failed|signin|agent|agent-steps|agent-later|tools|filters|download`: a setup
     /// screen on the copied data folder, without Google. (The look picker: `-look ""`.)
     static func setup(_ model: AppModel) {
         sessions(model)
@@ -1462,6 +1464,7 @@ extension MailPreviewHooks {
         case "signin": mail.showStateForPreview(.signingIn(step: 1, url: nil))
         case "agent": model.agentStep = true; mail.showStateForPreview(.filtersStep)
         case "agent-steps": model.agentStep = true; flow.agentWay = .steps; mail.showStateForPreview(.filtersStep)
+        case "agent-later": model.agentStep = true   // from Settings, for an account that works already
         case "name": model.nameFormShown = true; mail.forgetNameForPreview(); mail.showStateForPreview(.filtersStep)
         case "tools": model.toolsStep = true; mail.showStateForPreview(.filtersStep)
         case "filters": mail.filters.refresh(); mail.showStateForPreview(.filtersStep)
